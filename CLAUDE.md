@@ -1,8 +1,8 @@
 # keel
 
-A toolkit of small packages for AI-centred web and phone apps. Designed, not built. Start with
+A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
-`docs/design/package-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
+`keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
 tracked in GitHub Issues and the project board.
 
 ## This repository is public
@@ -26,4 +26,17 @@ Everything committed here, and every issue, PR and commit message, is published.
 
 ## Stack
 
-TypeScript, pnpm workspaces, Changesets. Not set up yet.
+TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in `packages/dev-config`.
+
+- `devEngines` in the root `package.json` is the only Node and pnpm pin; pnpm downloads Node 26.14.0. Do not
+  add `.node-version`, `.npmrc` or a `packageManager` field.
+- Every dependency comes from the catalog in `pnpm-workspace.yaml` (`catalogMode: strict`); peers use
+  `catalog:peers`. Its settings block is a copy of `packages/dev-config/pnpm-settings.yaml`; change both.
+- Package names use the scope in `packages/dev-config/keel.json`. Export entries list `keel-source` first, and
+  `publishConfig.exports` repeats them without it. Each package `tsconfig.json` sets
+  `customConditions: ["keel-source"]`.
+- Tests: `test/*.test.ts` (unit) and `test/*.contract.test.ts` (contract) under each package, run by the root
+  Vitest config; `scripts/*.test.ts` run under `node --test`. Point `TMPDIR` at a scratch folder for long runs.
+- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`. Add a changeset (`pnpm exec changeset`) for
+  every change to files that ship.
+- `pnpm run x --flag` passes flags through; a literal `--` is forwarded to the script.

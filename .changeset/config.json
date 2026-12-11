@@ -1,0 +1,26 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
+  "baseBranch": "main",
+  "access": "public",
+  "format": false,
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "ignore": [],
+  "fixed": [],
+  "linked": [],
+  "updateInternalDependencies": "patch",
+  "privatePackages": { "version": true, "tag": true },
+  "changedFilePatterns": [
+    "package.json",
+    "README.md",
+    "src/**",
+    "tsconfig/**",
+    "oxlint.json",
+    "oxlint-neutral.json",
+    "biome.json",
+    "renovate.json",
+    "pnpm-settings.yaml",
+    "keel.json"
+  ],
+  "stagedPublishing": false
+}

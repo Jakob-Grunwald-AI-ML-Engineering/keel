@@ -1,0 +1,25 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "rangeStrategy": "pin",
+  "minimumReleaseAge": "1 day",
+  "internalChecksFilter": "strict",
+  "postUpdateOptions": ["pnpmDedupe"],
+  "packageRules": [
+    {
+      "description": "Peer ranges stay caret ranges; a new major widens them.",
+      "matchDepTypes": ["peerDependencies", "pnpm.catalog.peers"],
+      "rangeStrategy": "widen"
+    },
+    {
+      "description": "keel's own packages are released through keel's own gate.",
+      "matchPackageNames": ["@keel-kit/**"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Actions are pinned by commit SHA with the version as a comment.",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
+    }
+  ]
+}

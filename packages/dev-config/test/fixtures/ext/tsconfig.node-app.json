@@ -1,0 +1,1 @@
+{ "extends": "../../../tsconfig/node-app.json", "include": ["*.ts"] }

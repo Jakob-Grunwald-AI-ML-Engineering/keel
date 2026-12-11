@@ -1,0 +1,12 @@
+{
+  "name": "floating-fixture",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "keel-source": "./src/load.ts",
+      "types": "./dist/load.d.ts",
+      "default": "./dist/load.js"
+    }
+  }
+}

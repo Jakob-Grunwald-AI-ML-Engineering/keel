@@ -1,0 +1,48 @@
+{
+  "extends": ["./oxlint.json"],
+  "rules": {
+    "import/no-nodejs-modules": ["error"],
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "process",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "name": "document",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "name": "window",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "name": "Buffer",
+        "message": "Platform global: inject it instead."
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "globalThis",
+        "property": "process",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "object": "globalThis",
+        "property": "document",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "object": "globalThis",
+        "property": "window",
+        "message": "Platform global: inject it instead."
+      },
+      {
+        "object": "globalThis",
+        "property": "Buffer",
+        "message": "Platform global: inject it instead."
+      }
+    ]
+  }
+}

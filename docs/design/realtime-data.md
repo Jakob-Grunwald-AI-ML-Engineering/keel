@@ -646,4 +646,4 @@ Imported from other domains:
 
 ## Open decisions
 
-None for this domain. The publication of wave-2 packages, including cron, waits on the toolkit-wide registry decision.
+None for this domain. The publication of wave-2 packages, including cron, waits on keel's release workflow.
