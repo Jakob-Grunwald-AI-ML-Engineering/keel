@@ -61,7 +61,9 @@ pnpm add --save-exact @keel-kit/dev-config
 
 ### Linking a local checkout
 
-To try unreleased changes, build the checkout, then link the package from your project:
+To try unreleased changes, build the checkout, then link the package from your project. For a one-off trial
+without touching your project's files, run `pnpm pack` in the package folder after the build and add the
+tarball instead.
 
 ```sh
 pnpm --dir <path-to-keel> install

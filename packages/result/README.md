@@ -106,6 +106,9 @@ Payload rules:
 - Annotations match the schema output exactly: an array field is `T[]`, not `readonly T[]`.
 - A payload may not use the keys `kind`, `message` or `cause`. The call to `defineFailures` fails to compile,
   and at run time it throws an `InvariantError`.
+- `make` is checked by the compiler only; it does not validate its data at run time. Data that crosses a
+  boundary is parsed with the set's `schema`.
+- `cause` is `unknown`. Narrow it before use, for example with `failure.cause instanceof Error`.
 
 Using a set:
 
@@ -150,7 +153,7 @@ There are four:
 ### HTTP
 
 `ErrorBody` is the only HTTP error body. `toErrorBody(failure, { requestId })` maps the kind to `error` and keeps
-the message. It lifts `retryAfterSeconds` (a finite number, rounded up to whole seconds) and `field` (a string)
+the message. It lifts `retryAfterSeconds` (a finite number, rounded up to whole seconds and never below 0) and `field` (a string)
 from the payload when they are present with that type, and takes `requestId` from the options. No other payload
 field and never the cause reaches the body. A failure that wants a retry hint carries `retryAfterSeconds`.
 The HTTP status for each kind is mapped by the server layer, not here.

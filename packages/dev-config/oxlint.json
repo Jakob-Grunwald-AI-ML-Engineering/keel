@@ -13,6 +13,7 @@
     "typescript/no-misused-promises": "error",
     "import/no-default-export": "error",
     "preserve-caught-error": "error",
+    "no-underscore-dangle": "off",
     "no-unused-vars": [
       "error",
       {

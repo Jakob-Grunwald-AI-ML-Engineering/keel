@@ -157,6 +157,9 @@ The runner, as `TestApi`. The package is the form itself, so it declares no seam
 - A skip is reported as a skipped test, never left out: a case that silently disappears reads as a pass.
 - Definition errors throw while the suite is collected. Vitest reports them as a failed suite and `node:test`
   as a failed file, not as a named test.
+- A project that uses both runners keeps their files apart by name, for example `*.test.ts` for Vitest and
+  `*.node.ts` for `node:test`, and passes the files to `node --test` explicitly. A bare `node --test` also
+  loads the Vitest files, which fail outside Vitest.
 - To check that a project without Vitest can load the root and `./node-test`, use a folder with no Vitest in
   any parent `node_modules`: module resolution walks up, so the check passes falsely anywhere else.
 - Recorded exception to the error rule: keel code throws only `InvariantError`, which `@keel-kit/result` owns.
