@@ -16,9 +16,9 @@ A package's layer is at least the highest layer that any of its subpaths imports
 
 **Waves.** wave(dependency) ≤ wave(package) for every non-optional edge; `(optional, lazy)` edges are excluded from the wave rule but count for acyclicity. Packages in one wave build in dependency order.
 
-**Platforms.** The platform (`neutral | node | browser | react-native`) is declared per subpath in `keel.platforms`. A foundation or core package has a neutral root. It may add thin platform subpaths (`./node`, `./pino`, `./hono`, `./react`) that import only third-party modules and foundation or core keel packages. A `./react` subpath that imports only react counts as neutral. Packages of layer adapter, kit, surface and tooling may mix platforms per subpath (for example a `./vite` node subpath inside a browser package); each subpath's imports match its declared platform.
+**Platforms.** The platform (`neutral | node | browser | react-native`) is declared per subpath in `keel.platforms`. A foundation or core package has a neutral root. It may add thin platform subpaths (`./node`, `./pino`, `./hono`, `./react`) that import only third-party modules and foundation or core keel packages. A `./react` subpath that imports only react counts as neutral. Packages of layer adapter, kit, surface and tooling may mix platforms per subpath (for example a `./vite` node subpath inside a browser package); each subpath's imports match its declared platform. A neutral subpath that uses `AbortSignal` or `AbortController` compiles against lib `es2024` plus `dom`, because TypeScript 7 declares them only in the DOM lib; the neutral lint preset keeps every other DOM global out of the code. Inside one package, tsc cannot keep a neutral root free of Node types while Node subpaths share its build program, because `lib` and `types` apply per program. Until toolkit-check exists, the guard is the package's `.oxlintrc.json`: it extends `oxlint-neutral` and switches the platform rules off only for the Node subpath files and the tests (the layout is in dev-config's README).
 
-**Errors.** Expected failures return `Result<T, E>`, where E is built by `defineFailures` and discriminated on `kind`. Each package declares its failures once, as `export const XFailures = defineFailures({...})` with `export type XFailure = FailureOf<typeof XFailures>` (constant plural, type singular). A package may declare several sets, one per API family. No package redeclares kinds another package owns, and no Result error position uses an inline `{ kind }` object. Code throws only `InvariantError`, and only for bugs. A status-tagged union is allowed only where the status is domain data: WriteOutcome (`landed | duplicate | scope_gone`), agent-contract Settled, pg-kit MigrateResult and approval-gate ApplyOutcome. result's README lists them. Every HTTP error body is `result/http` ErrorBody. The drive CLI's JSON envelope is the only other wire form.
+**Errors.** Expected failures return `Result<T, E>`, where E is built by `defineFailures` and discriminated on `kind`. Each package declares its failures once, in the annotated form `export const XFailures: Failures<{ kindA: { field: T }; kindB: {} }> = defineFailures({ kindA: z.object({ field: z.T() }), kindB: z.object({}) })` with `export type XFailure = FailureOf<typeof XFailures>` (constant plural, type singular). The annotation names each kind's payload type and is required under isolatedDeclarations; because `Failures` is invariant in its payload map, the compiler checks it against the schemas in both directions. A kind without payload is written `{}`. A package may declare several sets, one per API family. No package redeclares kinds another package owns, and no Result error position uses an inline `{ kind }` object. Code throws only `InvariantError`, and only for bugs. The one exception is contract-kit, which depends on nothing and so throws its own `ContractDefinitionError` for a malformed contract definition (a bug in the caller's test code). A status-tagged union is allowed only where the status is domain data: WriteOutcome (`landed | duplicate | scope_gone`), agent-contract Settled, pg-kit MigrateResult and approval-gate ApplyOutcome. result's README lists them. Every HTTP error body is `result/http` ErrorBody. The drive CLI's JSON envelope is the only other wire form.
 
 **Seams.** Dependencies come in through a deps object. Time, randomness, ids, fetch and sockets come from `base`, and logging comes as `logger?: Logger` from `log` in every package that logs. result, contract-kit, base and cron log nothing and take no logger. Only a system implementation or a `./node` entry may read `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env`. Fakes of base seams exist only in `base/testing/<seam>`, and other kits re-export them.
 
@@ -109,32 +109,48 @@ export type Result<T, E extends FailureBase> = Ok<T> | Err<E>;          // no de
 export function ok<T>(value: T): Ok<T>; export function ok(): Ok<void>;
 export function err<E extends FailureBase>(error: E): Err<E>;
 
-export type FailureDefs = Readonly<Record<string, z.ZodObject>>;      // kind -> payload beyond kind/message
-export interface Failures<D extends FailureDefs> {
-  readonly kinds: readonly (keyof D & string)[];
-  readonly schema: z.ZodType<WireFailure<D>>;                          // strict; cause stripped
-  make<K extends keyof D & string>(kind: K, message: string, data: z.infer<D[K]>, cause?: unknown): FailureIn<D, K>;
-  is(value: unknown): value is FailureIn<D, keyof D & string>;          // shape check, never instanceof
-  toWire(f: FailureIn<D, keyof D & string>): WireFailure<D>;
+export type ReservedKey = "kind" | "message" | "cause";             // a payload may not use these keys
+export type PayloadMap = { readonly [kind: string]: object };          // kind -> payload type beyond kind/message/cause
+export type FailureDefs = Readonly<Record<string, z.ZodObject>>;      // kind -> payload schema; the argument of defineFailures
+export type PayloadsOf<D extends FailureDefs> = /* kind -> z.output of its schema; z.object({}) maps to {} */;
+export type FailureIn<P extends PayloadMap, K extends keyof P & string> = /* { kind: K; message; cause? } & P[K] */;
+export type WireFailure<P extends PayloadMap> = /* union over kinds of { kind; message } & P[kind]; no cause */;
+export type MakeArgs<T> = {} extends T ? [data?: T, cause?: unknown] : [data: T, cause?: unknown];
+export interface Failures<in out P extends PayloadMap> {               // invariant: the annotation is checked against the schemas
+  readonly kinds: readonly (keyof P & string)[];
+  readonly schema: z.ZodType<WireFailure<P>>;                          // strict; has no cause field (toWire omits it)
+  make<K extends keyof P & string>(kind: K, message: string, ...rest: MakeArgs<P[K]>): FailureIn<P, K>;  // data optional when empty or all optional; cause last
+  is(value: unknown): value is FailureIn<P, keyof P & string>;          // shape check, never instanceof
+  toWire(f: FailureIn<P, keyof P & string>): WireFailure<P>;
 }
-export function defineFailures<const D extends FailureDefs>(defs: D): Failures<D>;
-export type FailureOf<F extends Failures<FailureDefs>> = /* union of that set's failures */;
-export function resultSchema<T extends z.ZodType, E extends z.ZodType>(value: T, error: E): z.ZodType<Ok<z.infer<T>> | Err<z.infer<E>>>;
+type NoReservedKeys<D> = /* unknown, or a required property naming the reserved keys D's schemas use */;  // not exported
+/** A reserved payload key is a compile error at the call; at run time it, or a set without kinds, throws InvariantError. */
+export function defineFailures<const D extends FailureDefs>(defs: D & NoReservedKeys<D>): Failures<PayloadsOf<D>>;
+export type FailureOf<F> = F extends Failures<infer P> ? FailureIn<P, keyof P & string> : never;  // no constraint
+export function resultSchema<T extends z.ZodType, E extends z.ZodType>(value: T, error: E): z.ZodType<Ok<z.output<T>> | Err<z.output<E>>>;  // strict
+/** Rethrows an InvariantError (a bug); a throwing toFailure rejects. */
 export function attempt<T, E extends FailureBase>(fn: () => Promise<T>, toFailure: (thrown: unknown) => E): Promise<Result<T, E>>;
 
-export class InvariantError extends Error { override readonly name: "InvariantError" }
-export function isInvariantError(e: unknown): e is InvariantError;      // Symbol.for brand
+export class InvariantError extends Error {
+  override readonly name: "InvariantError";
+  constructor(message: string, options?: { readonly cause?: unknown });
+}
+export function isInvariantError(e: unknown): e is InvariantError;      // brand Symbol.for("result.InvariantError")
 export function invariant(condition: unknown, message: string): asserts condition;
 export function assertNever(value: never, context?: string): never;
 
 // ./http (neutral)
-export const ErrorBody: z.ZodType<ErrorBody>;
-export type ErrorBody = { error: string /* failure kind */; message?: string; requestId?: string;
-                          retryAfterSeconds?: number; field?: string };
-/** Built on toWire: kind -> error; retryAfterSeconds and field are lifted from the payload when present. */
-export function toErrorBody(failure: FailureBase, o?: { requestId?: string }): ErrorBody;
+export interface ErrorBody { readonly error: string /* failure kind */; readonly message?: string; readonly requestId?: string;
+                             readonly retryAfterSeconds?: number; readonly field?: string }
+export const ErrorBody: z.ZodType<ErrorBody>;                          // retryAfterSeconds a whole number >= 0; unknown keys stripped
+export interface ErrorBodyOptions { readonly requestId?: string }
+/** kind -> error, message kept; retryAfterSeconds (a finite number, rounded up to whole seconds) and field (a string)
+ *  are lifted from the payload when present with that type; requestId comes from the options; no other payload
+ *  field and never the cause. */
+export function toErrorBody(failure: FailureBase, o?: ErrorBodyOptions): ErrorBody;
 ```
-- **Depends on**: peer `zod ^4`. **Injected seams**: none; it is pure. **Conformance kit**: none, because it has no seam. The tests check four things: a cause never appears in toWire, schema output or toErrorBody; a payload survives a round trip; a recorded wire Result from the previous release still parses; and isInvariantError recognises an error from a second module copy.
+- **Payload rules**: a payload is a `z.object`; optional fields are exact-optional (`.exactOptional()`, so they match `exactOptionalPropertyTypes`); a payload may not use the keys `kind`, `message` or `cause`. Annotations match the schema output exactly, so an array field is written `T[]`, not `readonly T[]`.
+- **Depends on**: peer `zod ^4`. **Injected seams**: none; it is pure. **Conformance kit**: none, because it declares no seam, so it has no `./testing` subpath. The tests check four things: a cause never appears in toWire, schema output or toErrorBody; a payload survives a round trip; a recorded wire Result and ErrorBody from every earlier release still parse (the record taken before the first release is `test/fixtures/wire/initial.json`, each release adds `<version>.json`, and the test fails when the folder is empty); and isInvariantError recognises an error from a second copy of the module, loaded twice in one test, where `instanceof` fails. Only the failure wire schema and resultSchema are strict; the ErrorBody schema strips unknown keys.
 - **Lineage**:
   - leeway's failure model: keeps the kind-discriminated union with per-kind fields validated by zod. It becomes the generic defineFailures.
   - mobile-code (335 ad hoc `ok:false` sites, for example `daemon/src/bridge/git.ts:385` and `shared/src/bridge-events.ts:673`): keeps failures as values. String error fields become closed kinds.
@@ -151,8 +167,9 @@ export function toErrorBody(failure: FailureBase, o?: { requestId?: string }): E
 - **Public surface**:
 ```ts
 export interface CaseContext {
-  readonly signal: AbortSignal;
-  onCleanup(fn: () => void | Promise<void>): void;           // reverse order, awaited
+  readonly signal: AbortSignal;                              // aborted on the runner's timeout, and always once the case has ended
+  onCleanup(fn: () => void | Promise<void>): void;           // reverse order, awaited, also when the case throws;
+                                                             // a failing cleanup fails the case
   equal(actual: unknown, expected: unknown, label?: string): void;
 }
 export interface ContractCase<S> { readonly name: string; run(subject: S, ctx: CaseContext): void | Promise<void> }
@@ -162,21 +179,28 @@ export function defineContract<S>(name: string, cases: readonly ContractCase<S>[
 export interface TestApi {
   readonly runner: "vitest" | "node-test";
   describe(name: string, fn: () => void): unknown;
-  it(name: string, fn: () => Promise<void>, timeoutMs?: number): unknown;
+  it(name: string, fn: (signal: AbortSignal) => Promise<void>, timeoutMs?: number): unknown;  // the runner's signal, aborted on its timeout
+  skip(name: string, reason: string): unknown;                       // reported as skipped, with its reason
   equal(actual: unknown, expected: unknown, label?: string): void;
 }
+/** Thrown by defineContract and runContract for a malformed definition: a blank contract name, a blank or duplicate
+ *  case name, a skip of an unknown case, a skip with a blank reason. Thrown while the suite is collected, so the
+ *  test file fails. */
+export class ContractDefinitionError extends Error { override readonly name: "ContractDefinitionError" }
 export type VitestApi = TestApi & { readonly runner: "vitest" };   // for browser, device and real-engine suites
 export interface Skip { readonly case: string; readonly reason: string }
 export interface RunOptions { readonly label?: string; readonly skip?: readonly Skip[]; readonly timeoutMs?: number }
-/** An unknown skip name fails; every skip needs a reason. */
+/** One suite, one test per case. make runs once per case that runs, never for a skipped case.
+ *  An unknown skip name fails; every skip needs a reason. */
 export function runContract<S>(contract: Contract<S>, make: () => S | Promise<S>, api: TestApi, options?: RunOptions): void;
 
 // ./vitest     export const vitestApi: VitestApi;     (optional peer: vitest)
-// ./node-test  export const nodeTestApi: TestApi;     (node:test + node:assert)
+// ./node-test  export const nodeTestApi: TestApi & { readonly runner: "node-test" };   (node:test + node:assert)
+// Under Vitest a skip is reported as "<name> [skipped: <reason>]", because Vitest's skip takes no reason.
 // The wrapper every seam owner exports from ./testing, always (make, api, o?) in that order:
 //   export const describeXConformance = (make, api, o?) => runContract(xContract, make, api, o);
 ```
-- **Depends on**: nothing, with `vitest` as an optional peer for `./vitest`. **Injected seams**: TestApi. **Conformance kit**: none, because it is the form itself. Its tests run one sample contract through both bindings and check that an unknown skip fails and that a failing `equal` reports its label.
+- **Depends on**: nothing, with `vitest` as an optional peer for `./vitest`. Because it does not depend on result, a definition error throws the local `ContractDefinitionError` instead of `InvariantError`, the one exception recorded in the errors convention. **Injected seams**: TestApi. **Conformance kit**: none, because it is the form itself, so it has no `./testing` subpath. Its tests run one sample contract through both bindings, in separate `vitest run` and `node --test` processes, and check a pass with a skip, a failing `equal` with its label, a timeout that aborts the case signal, an unknown skip and a blank reason. Nothing in the root entry or in `./node-test` imports Vitest, so a project that uses only `node:test` loads both without it.
 - **Lineage**:
   - mobile-code `docs/research/21-fake-claude-test-double.md` and the `daemon/test/fixtures` faithfulness guard: keeps the rule that a fake meets the same contract as the real thing. This one-off becomes the reusable form.
 - **Not included**:
@@ -228,7 +252,8 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
 // ./paths (node) keelPaths(env: Record<string, string | undefined>, o: { home: string }): { config; state; cache }
 //               export type KeelPaths = ReturnType<typeof keelPaths>
 //               ownDir(root: string, name: string): string; ensurePrivateDir(path: string): Result<string, PathFailure>  // 0700
-//               PathFailures (defineFailures) with export type PathFailure = FailureOf<typeof PathFailures>
+//               PathFailures: Failures<{ /* ensurePrivateDir kinds */ }> = defineFailures({...})
+//               export type PathFailure = FailureOf<typeof PathFailures>
 // ./testing     clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract + describe<Seam>Conformance
 // ./testing/clock        fakeClock({now?}): Clock & { advance(ms): Promise<void> /* drains microtasks */; set(ms): void; pending(): number }
 // ./testing/random seededRandom(seed)   ./testing/ids sequentialIds(prefix?)   ./testing/fetch fakeFetch({onUnhandled?: "throw"|"network-error"})
@@ -288,7 +313,8 @@ export const GuardFailures: Failures<{ /* parse and read kinds */ }>;
 export type GuardFailure = FailureOf<typeof GuardFailures>;
 export function parseSource(file: SourceFile): Result<BabelFile, GuardFailure>;    // @babel/parser, the one parser
 export const nulByteRule: Rule;
-// ./leak     LeakTermFailures (defineFailures); export type LeakTermFailure = FailureOf<typeof LeakTermFailures>
+// ./leak     LeakTermFailures: Failures<{ /* loadLeakTerms kinds */ }> = defineFailures({...})
+//            export type LeakTermFailure = FailureOf<typeof LeakTermFailures>
 //            loadLeakTerms({env?, file?, vocabularyFile?}, {required, minBrandTerms}): Result<LeakTerms, LeakTermFailure>
 //            leakRule(terms, {minTermLength?: 4}); scanTarball(tgz, terms); scanCommitMessages(root, range, terms)
 //            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; the scope from dev-config/keel.json is the only exempt term;
@@ -296,7 +322,8 @@ export const nulByteRule: Rule;
 // ./timing   TIMING_REASONS = ["behaviour-under-test","fixture-latency","poll-interval"]; fixedSleepRule; wallClockBoundRule
 // ./owners   ownerRule({id, pattern, scope, allow, owner, hint, issue?}); ambientRule({allow})
 //            ambientRule flags Date.now, Math.random, setTimeout, fetch, process.env outside system implementations and ./node entries
-// ./snapshot SnapshotFailures = defineFailures({ drift: {path, diff}, missing: {path}, "update-in-ci": {path} })
+// ./snapshot SnapshotFailures: Failures<{ drift: {path: string; diff: string}; missing: {path: string}; "update-in-ci": {path: string} }>
+//              = defineFailures({ drift: z.object({path: z.string(), diff: z.string()}), missing: z.object({path: z.string()}), "update-in-ci": z.object({path: z.string()}) })
 //            export type SnapshotFailure = FailureOf<typeof SnapshotFailures>
 //            compareSnapshot({path, actual, update: boolean, ci: boolean}): Result<{ written: boolean }, SnapshotFailure>
 //            snapshotFlags(env): {update, ci}   // KEEL_SNAPSHOT_UPDATE=1 updates; CI=true refuses any update
@@ -594,9 +621,9 @@ outputs: { artifact-ref, digests }
 This domain defines the following, and every other domain imports it from here.
 - **dev-config**: the presets, the `oxlint-neutral` platform ban, and `keel.json` scope.
 - **result**:
-  - Result, Ok, Err, FailureBase, defineFailures, Failures, FailureOf, WireFailure, attempt, InvariantError, invariant and assertNever.
-  - From `./http`: ErrorBody and toErrorBody. http-guard, agent-sessions `./http`, the auth packages and log-stream emit ErrorBody, and drive's CLI envelope uses toWire.
-- **contract-kit**: Contract, ContractCase, CaseContext, defineContract, runContract, TestApi, VitestApi, vitestApi and nodeTestApi. Every seam owner uses these, including event-log (log-feed), log, drive, agent-contract (backend, messages-client, mcp-client-factory), ui-contracts (including highlighter), theme, copy (formatter), and the auth stores.
+  - Result, Ok, Err, ok, err, FailureBase, defineFailures, Failures, FailureOf, WireFailure, FailureIn, PayloadMap, PayloadsOf, FailureDefs, MakeArgs, ReservedKey, resultSchema, attempt, InvariantError, isInvariantError, invariant and assertNever.
+  - From `./http`: ErrorBody, ErrorBodyOptions and toErrorBody. http-guard, agent-sessions `./http`, the auth packages and log-stream emit ErrorBody, and drive's CLI envelope uses toWire.
+- **contract-kit**: Contract, ContractCase, CaseContext, defineContract, runContract, RunOptions, Skip, ContractDefinitionError, TestApi, VitestApi, vitestApi and nodeTestApi. Every seam owner uses these, including event-log (log-feed), log, drive, agent-contract (backend, messages-client, mcp-client-factory), ui-contracts (including highlighter), theme, copy (formatter), and the auth stores.
 - **base**:
   - The root types and functions: Json, JsonObject, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures and TimeoutFailure.
   - The fetch and socket seams: FetchLike, WebSocketLike, WebSocketFactory, WS_STATE, EventSourceLike and EventSourceFactory.

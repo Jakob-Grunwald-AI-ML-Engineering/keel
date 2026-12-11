@@ -26,8 +26,9 @@ Code blocks leave out the npm scope. It is configured once in dev-config.
 - **What it is**: Pure five-field cron with typed parse failures. It computes the next run, the latest slot within a lookback, the slots in a range, and slot keys, always in an explicit IANA zone. DST rules: a wall-clock minute that does not exist is skipped, and an ambiguous minute fires once, at its first occurrence. Times are epoch milliseconds. The package is platform neutral and uses only `Intl`.
 - **Public surface**:
 ```ts
-import type { Result, FailureOf } from "result";
-export const CronFailures: Failures<{ field_count; syntax; out_of_range; bad_step; unsupported; bad_zone }>; // each {field?: number}
+import type { Result, Failures, FailureOf } from "result";
+export const CronFailures: Failures<{ field_count: { field?: number }; syntax: { field?: number }; out_of_range: { field?: number };
+  bad_step: { field?: number }; unsupported: { field?: number }; bad_zone: { field?: number } }>;   // field: exact-optional
 export type CronFailure = FailureOf<typeof CronFailures>;
 export interface CronSpec { readonly source: string; readonly fields: readonly [ReadonlySet<number>, ReadonlySet<number>,
   ReadonlySet<number>, ReadonlySet<number>, ReadonlySet<number>]; readonly domRestricted: boolean; readonly dowRestricted: boolean }
@@ -85,7 +86,8 @@ export interface Sink<B extends TypedBody = TypedBody> { readonly scope: string;
   prepare(): Promise<void>; announce(o: WriteOutcome<B>): void; beforeWrite(hook: () => Promise<void>): Cancel }
 export function createSink<B extends TypedBody>(log: EventLog<TypedBody>, scope: string, o?: { route?(b: B): readonly SinkOp<B>[] }): Sink<B>;
 export const RESERVED_PREFIXES: readonly ["log.", "ask.", "proposal.", "ui."];
-export const StoredBodyFailures = defineFailures({ unknown_type: { type: string }, unknown_version: { v: number }, invalid: {} });
+export const StoredBodyFailures: Failures<{ unknown_type: { type: string }; unknown_version: { v: number }; invalid: {} }> =
+  defineFailures({ unknown_type: z.object({ type: z.string() }), unknown_version: z.object({ v: z.number() }), invalid: z.object({}) });
 export type StoredBodyFailure = FailureOf<typeof StoredBodyFailures>;
 export type Body<T extends Record<string, z.ZodType>> = { [K in keyof T]: z.infer<T[K]> }[keyof T];
 export interface EventTypeRegistry<T extends Record<string, z.ZodType> = Record<string, z.ZodType>> {
@@ -481,7 +483,7 @@ export interface HarnessOptions { prefix: string; provision: { url?: string; con
   allowRemote: boolean; roles?: readonly RoleSpec[]; grants?: readonly GrantSpec[]; migrate(url: string): Promise<void>;
   fingerprint: readonly URL[]; staleAfterMs: number; serverSettings?: Readonly<Record<string, string>>;
   maxConnectionsBudget?: { workers: number; poolMax: number } }
-export const HostFailures = defineFailures({ remote_host: { host: string } });
+export const HostFailures: Failures<{ remote_host: { host: string } }> = defineFailures({ remote_host: z.object({ host: z.string() }) });
 export type HostFailure = FailureOf<typeof HostFailures>;
 export function assertLocalHost(url: string, allowRemote: boolean): Result<void, HostFailure>;
 export function createGlobalSetup(o: HarnessOptions): (project: TestProject) => Promise<() => Promise<void>>;  // no server => setup fails

@@ -37,7 +37,8 @@ export type RichSegment = { text: string } | { tag: string; text: string };
 export interface Copy<C extends Catalog, T = never> { locale: string; t<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): string;
   rich<K extends keyof C & string>(key: K, a?: ArgsOf<C[K]>): readonly RichSegment[]; content(): T }
 export interface CopyRuntime { locale: string; bind<C extends Catalog, T>(ns: CopyNamespace<string, C, T>): Copy<C, T>; text(l: Label): string; segments(l: Label): readonly RichSegment[] }
-export const CopyFailures = defineFailures({ missing_locale: {}, missing_namespace: {} });
+export const CopyFailures: Failures<{ missing_locale: {}; missing_namespace: {} }> =
+  defineFailures({ missing_locale: z.object({}), missing_namespace: z.object({}) });
 export type CopyFailure = FailureOf<typeof CopyFailures>;
 export function createCopyRuntime(o: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[]; locale: string }): Result<CopyRuntime, CopyFailure>;
 export function supportedLocales(ns: readonly CopyNamespace[], packs?: readonly TranslationPack[]): readonly string[]; // intersection
@@ -119,7 +120,9 @@ export interface ProductFold { prefix: string; key(r: LogRow): string; fold(prev
   row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined } // requestKey whose row it replaces
 export declare const askProductFold: ProductFold;                                  // ask.openAsks -> request rows with via "ask"
 export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox }, o: RowOptions): readonly ChatRow[];
-export const TransportFailures = defineFailures({ unauthorized: {}, forbidden: {}, offline: {}, rejected: {}, invalid: {} });
+export const TransportFailures: Failures<{ unauthorized: {}; forbidden: {}; offline: {}; rejected: {}; invalid: {} }> =
+  defineFailures({ unauthorized: z.object({}), forbidden: z.object({}), offline: z.object({}), rejected: z.object({}),
+    invalid: z.object({}) });
 export type TransportFailure = FailureOf<typeof TransportFailures>;
 export type TransportResult = Result<Settled, TransportFailure>;
 export interface ChatTransport { dispatch(req: DispatchRequest): Promise<TransportResult> }   // never rejects
@@ -137,9 +140,11 @@ export interface ChatStore { getState(): ChatState; subscribe(cb: () => void): C
 export function createChatStore(o: { key: string; feed: LogFeed; transport?: ChatTransport /* absent: read-only */; clock: Clock; ids: IdSource;
   tabId?: string; meta(): Record<string, Json>; rows: RowOptions; drafts?: DraftStore; logger?: Logger }): ChatStore;
 export function permissionChoices(r: AgentRequest): readonly PermissionChoice[];  // only what was offered; deny may carry feedback
-export const FormFailures = defineFailures({ unsupported_schema: { path: string } });
+export const FormFailures: Failures<{ unsupported_schema: { path: string } }> =
+  defineFailures({ unsupported_schema: z.object({ path: z.string() }) });
 export type FormFailure = FailureOf<typeof FormFailures>;
-export const SubmitFailures = defineFailures({ invalid_fields: { fields: string[] } });
+export const SubmitFailures: Failures<{ invalid_fields: { fields: string[] } }> =
+  defineFailures({ invalid_fields: z.object({ fields: z.array(z.string()) }) });
 export type SubmitFailure = FailureOf<typeof SubmitFailures>;
 export function formFields(schema: Json): Result<readonly FormField[], FormFailure>;  // FORM_FIELD_KINDS: text multiline number boolean choice
 export function submitDecision(f: readonly FormField[], v: Record<string, Json>): Result<SubmitDecision, SubmitFailure>;
@@ -205,7 +210,8 @@ export function productEventsFromFeed(feed: LogFeed): ProductEvents;
 export interface PageContext { params: Route["params"]; search: Route["search"]; events?: ProductEvents; open(page: string, params?: Record<string, string>, search?: Record<string, string>): void; back(fallback: string): void }
 export interface Navigator { current(): Route; go(r: Route, o?: { replace?: boolean }): void; back(fallback: string): void; subscribe(cb: () => void): Cancel }
 export const DOCK_WIDTH = { min: 320, max: 640, initial: 380 } as const;
-export const DockFailures = defineFailures({ not_mounted: {}, no_chat: {} });
+export const DockFailures: Failures<{ not_mounted: {}; no_chat: {} }> =
+  defineFailures({ not_mounted: z.object({}), no_chat: z.object({}) });
 export type DockFailure = FailureOf<typeof DockFailures>;
 export interface ChatDock { open(): Result<void, DockFailure>; focusComposer(prefill?: string): Result<void, DockFailure>; attach(h: ComposerHandle): Cancel }
 export declare const shellCopy: CopyNamespace<"shell">;
@@ -253,7 +259,8 @@ export const UPDATE_TRIGGERS = ["startup", "visible", "focus", "interval", "navi
 export function decideUpdate(f: UpdateFacts): "skip" | "wait" | "prompt" | "reload";          // marker === available => skip
 export interface ReloadHolds { hold(reason: string): Cancel; reasons(): readonly string[]; subscribe(cb: () => void): Cancel }
 export function createReloadHolds(isEditingWithContent?: () => boolean): ReloadHolds;
-export const ActivateFailures = defineFailures({ gone: {}, timeout: {}, redundant: {} });
+export const ActivateFailures: Failures<{ gone: {}; timeout: {}; redundant: {} }> =
+  defineFailures({ gone: z.object({}), timeout: z.object({}), redundant: z.object({}) });
 export type ActivateFailure = FailureOf<typeof ActivateFailures>;
 export interface UpdateSource { readonly current: string; check(): Promise<string | undefined>; activate(target: string): Promise<Result<void, ActivateFailure>> }
 export interface Updater { state(): UpdateState; subscribe(cb: () => void): Cancel; trigger(t: UpdateTrigger): Promise<void>; accept(): Promise<void>; dismiss(): void; onChunkError(): void }
@@ -261,7 +268,8 @@ export function createUpdater(o: { source: UpdateSource; policy: UpdatePolicy; h
 export const INSTALL_STATES = ["installed", "available", "ios-guide", "unsupported", "dismissed"] as const;
 export function installState(f: DisplayMode & { deferredPrompt: boolean; dismissed: boolean }): InstallState;
 export const PUSH_STATES = ["unsupported", "needs-install", "unconfigured", "default", "denied", "subscribed", "failed"] as const;
-export const PushApiFailures = defineFailures({ offline: {}, refused: { status: number } });
+export const PushApiFailures: Failures<{ offline: {}; refused: { status: number } }> =
+  defineFailures({ offline: z.object({}), refused: z.object({ status: z.number() }) });
 export type PushApiFailure = FailureOf<typeof PushApiFailures>;
 export interface PushApi { vapidKey(): Promise<string | undefined>; register(sub: PushSubscriptionJSON, deviceId: string): Promise<Result<void, PushApiFailure>>; unregister(endpoint: string): Promise<void> }
 export function strategyFor(req: { url: URL; method: string; mode: string }, origin: string, plan: CachePlan): "bypass" | "navigate" | "cache-first" | "network-first";
@@ -276,7 +284,7 @@ export function armUpdateTriggers(u: Updater, o: { win?: Window; clock: Clock; i
 export function createPush(o: { api: PushApi; storage: KeyValueStorage | null; win?: Window }): PushController;  // calls PushManager directly; enable() only from a click
 export function createPresenceReporter(o: { post(r: z.infer<typeof presenceReportSchema>): Promise<void>; clock: Clock; beatMs?: number; win?: Window }): Cancel; // 20 s beat, keepalive on pagehide
 export function onNotificationNavigate(go: (path: string, action?: string, data?: PushPayload["data"]) => void): Cancel;
-export const BadgeFailures = defineFailures({ unsupported: {} });
+export const BadgeFailures: Failures<{ unsupported: {} }> = defineFailures({ unsupported: z.object({}) });
 export type BadgeFailure = FailureOf<typeof BadgeFailures>;
 export function setBadge(count: number): Promise<Result<void, BadgeFailure>>;
 // ./worker: installWorker({ cachePrefix, plan, fallback: PushPayload, actionIds }) — strategy, build identity, SKIP_WAITING,
@@ -367,7 +375,9 @@ export declare const uiEventTypes: EventTypeRegistry;
 export type UiEventBody =
   | { type: "ui.request"; id: string; tabId?: string; tool: string; input: Json } | { type: "ui.claimed"; id: string; tabId: string }
   | { type: "ui.answered"; id: string; ok: boolean } | { type: "ui.expired"; id: string };
-export const ViewFailures = defineFailures({ unknown_view: {}, unknown_action: {}, invalid_input: {}, action_failed: {} });
+export const ViewFailures: Failures<{ unknown_view: {}; unknown_action: {}; invalid_input: {}; action_failed: {} }> =
+  defineFailures({ unknown_view: z.object({}), unknown_action: z.object({}), invalid_input: z.object({}),
+    action_failed: z.object({}) });
 export type ViewFailure = FailureOf<typeof ViewFailures>;
 export type UiAnswer = Result<Json, ViewFailure>;
 export function defineAction<S extends z.ZodType>(o: { name: string; description: string; input: S; outward?: boolean; run(i: z.infer<S>): Promise<Json> | Json }): ViewAction;
@@ -376,7 +386,8 @@ export interface ViewRegistry { register(v: ViewDef): Cancel; snapshot(route: st
 export function createViewRegistry(): ViewRegistry;
 export const CLIENT_TOOL_NAMES = ["describe_view", "run_view_action", "highlight", "navigate"] as const;
 export declare const CLIENT_TOOLS: readonly ToolRef[];                                       // family "other"
-export const ClaimFailures = defineFailures({ unknown: {}, taken: {}, wrong_tab: {} });
+export const ClaimFailures: Failures<{ unknown: {}; taken: {}; wrong_tab: {} }> =
+  defineFailures({ unknown: z.object({}), taken: z.object({}), wrong_tab: z.object({}) });
 export type ClaimFailure = FailureOf<typeof ClaimFailures>;
 export interface ClaimTransport { claim(id: string, tabId: string): Promise<Result<void, ClaimFailure>>; answer(id: string, tabId: string, a: UiAnswer): Promise<Result<void, ClaimFailure>> }
 export function createClaimer(o: { subscribe(cb: (r: LogRow) => void): Cancel; pending(): Promise<readonly UiEventBody[]>; tabId: string; registry: ViewRegistry;
@@ -432,7 +443,7 @@ export function reduceStack(stack: unknown, maxFrames?: number): string[];      
 export declare const healthCopy: CopyNamespace<"health">;
 // ./web: installHealth(h, { win?, beatMs?, stallMs?, staleRunMs? }), browserEnv({ storage, endpoint, fetch: FetchLike, clock, form() })  // build id from lifecycle/build BUILD_META_NAME
 // ./server: ReportStore { record(r, receivedAt, account?); list({ since?, limit }) }, ReportRow,
-//   ReportFailures = defineFailures({ invalid: {} }), ReportFailure = FailureOf<typeof ReportFailures>,
+//   ReportFailures: Failures<{ invalid: {} }> = defineFailures({ invalid: z.object({}) }), ReportFailure = FailureOf<typeof ReportFailures>,
 //   createReportParser(spec): (body: unknown) => Result<ClientReport, ReportFailure>   // the route answers toErrorBody, 400
 // ./react: createDiagnostics({ ui, health }) => { DiagnosticsSection }
 // ./testing: reportStoreContract, describeReportStoreConformance(make, api), STACK_FIXTURES   ./testing/env, ./testing/report-store: fakes

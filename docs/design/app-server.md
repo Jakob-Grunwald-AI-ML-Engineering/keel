@@ -89,10 +89,18 @@ export function envGroup<S extends VarRecord>(g: { group: string; switch?: strin
 export function envOneOf<G extends GroupRecord>(o: { name: string; groups: G; required: boolean }): OneOf<G>;
 export type InferEnv<S extends EnvShape> = /* Secret<T> for secrets; T | undefined for off groups; { which, values } for oneOf */;
 
-export const EnvProblems = defineFailures({ missing, invalid, value_and_file, file_unreadable, file_empty, partial_group,
-  stray_while_off, conflicting_groups, none_of_required, unknown_prefixed });  // each carries { name }
+export const EnvProblems: Failures<{ missing: { name: string }; invalid: { name: string }; value_and_file: { name: string };
+  file_unreadable: { name: string }; file_empty: { name: string }; partial_group: { name: string };
+  stray_while_off: { name: string }; conflicting_groups: { name: string }; none_of_required: { name: string };
+  unknown_prefixed: { name: string } }> =
+  defineFailures({ missing: z.object({ name: z.string() }), invalid: z.object({ name: z.string() }),
+    value_and_file: z.object({ name: z.string() }), file_unreadable: z.object({ name: z.string() }),
+    file_empty: z.object({ name: z.string() }), partial_group: z.object({ name: z.string() }),
+    stray_while_off: z.object({ name: z.string() }), conflicting_groups: z.object({ name: z.string() }),
+    none_of_required: z.object({ name: z.string() }), unknown_prefixed: z.object({ name: z.string() }) });
 export type EnvProblem = FailureOf<typeof EnvProblems>;
-export const EnvFailures = defineFailures({ env_invalid /* problems: EnvProblem[] */ });
+export const EnvFailures: Failures<{ env_invalid: { problems: EnvProblem[] } }> =
+  defineFailures({ env_invalid: z.object({ problems: z.array(z.custom<EnvProblem>()) }) });
 export type EnvFailure = FailureOf<typeof EnvFailures>;
 export interface EnvSource { env: Readonly<Record<string, string | undefined>>; readFile(path: string): Result<string, ReadFailure> }
 export interface Loaded<S extends EnvShape> { values: InferEnv<S>; mode: RuntimeMode; secretValues(): readonly string[] }
@@ -157,9 +165,14 @@ export function checkEmbed(req: Request, o: { allowedOrigins: readonly string[];
 export function checkHost(req: Request, allowedHosts: readonly string[]): boolean;
 export function isJsonContentType(h: Headers): boolean;  export function isLoopbackHost(host: string): boolean;
 
-export const HttpFailures = defineFailures({ unauthenticated, forbidden, cross_origin_forbidden, origin_not_allowed, host_forbidden,
-  unsupported_content_type, body_too_large, malformed_json, invalid_body /* field? */, rate_limited /* retryAfterSeconds */,
-  not_found, conflict, unavailable, internal });
+export const HttpFailures: Failures<{ unauthenticated: {}; forbidden: {}; cross_origin_forbidden: {}; origin_not_allowed: {};
+  host_forbidden: {}; unsupported_content_type: {}; body_too_large: {}; malformed_json: {}; invalid_body: { field?: string };
+  rate_limited: { retryAfterSeconds: number }; not_found: {}; conflict: {}; unavailable: {}; internal: {} }> =
+  defineFailures({ unauthenticated: z.object({}), forbidden: z.object({}), cross_origin_forbidden: z.object({}),
+    origin_not_allowed: z.object({}), host_forbidden: z.object({}), unsupported_content_type: z.object({}),
+    body_too_large: z.object({}), malformed_json: z.object({}), invalid_body: z.object({ field: z.string().exactOptional() }),
+    rate_limited: z.object({ retryAfterSeconds: z.number() }), not_found: z.object({}), conflict: z.object({}),
+    unavailable: z.object({}), internal: z.object({}) });
 export type HttpFailure = FailureOf<typeof HttpFailures>;
 export interface ErrorCatalog<F extends FailureBase> { status(f: F): number; response(f: F, o?: { requestId?: string }): Response } // body = result/http toErrorBody
 export function defineErrorCatalog<F extends FailureBase>(status: { [K in F["kind"]]: number }): ErrorCatalog<F>;
@@ -218,7 +231,9 @@ export interface HealthReport { status: HealthStatus; version: string; commit: s
 export const SHUTDOWN_PHASES = ["unready", "stop-accepting", "close-connections", "flush", "close-resources"] as const;
 export interface PeriodicTask { name: string; intervalMs: number; immediate?: boolean; run(signal: AbortSignal): Promise<void> }
 export interface ProcessSurface { once(sig: "SIGTERM" | "SIGINT", fn: () => void): void; exit(code: number): void }
-export const ShutdownFailures = defineFailures({ hooks_failed /* failed: string[] */, deadline_exceeded /* phase: ShutdownPhase */ });
+export const ShutdownFailures: Failures<{ hooks_failed: { failed: string[] }; deadline_exceeded: { phase: ShutdownPhase } }> =
+  defineFailures({ hooks_failed: z.object({ failed: z.array(z.string()) }),
+    deadline_exceeded: z.object({ phase: ShutdownPhaseSchema }) });
 export type ShutdownFailure = FailureOf<typeof ShutdownFailures>;
 export interface Lifecycle {
   register(c: Component): void;
@@ -259,7 +274,10 @@ export interface PushPayload<A extends string = string> { kind: string; title: s
 /** Each action must be in actionIds and carry a non-empty title; unknown actions are dropped. */
 export function pushPayloadSchema<const A extends string>(actionIds: readonly A[]): z.ZodType<PushPayload<A>>;
 export interface PushSubscriptionInput { endpoint: string; p256dh: string; auth: string }
-export const SubscriptionFailures = defineFailures({ invalid_subscription, invalid_endpoint, unknown_push_service, invalid_keys });
+export const SubscriptionFailures: Failures<{ invalid_subscription: {}; invalid_endpoint: {}; unknown_push_service: {};
+  invalid_keys: {} }> =
+  defineFailures({ invalid_subscription: z.object({}), invalid_endpoint: z.object({}), unknown_push_service: z.object({}),
+    invalid_keys: z.object({}) });
 export type SubscriptionFailure = FailureOf<typeof SubscriptionFailures>;
 export const DEFAULT_PUSH_SERVICE_SUFFIXES: readonly string[];   // FCM, Mozilla autopush, Apple, WNS
 /** https:443 only, hostname under a known suffix (plus extras), P-256 key lengths; no IP literals. */
@@ -272,7 +290,9 @@ export interface Presence { report(owner: string, tab: string, visible: boolean)
 export const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;
 export function resolveVapid(o: { configured?: { publicKey: string; privateKey: Secret }; subject: string; keyFile?: string;
   fs?: KeyFileSeam; generate?: () => KeyPair }): { vapid?: Vapid; source: VapidSource };   // generated key written 0600
-export const SendFailures = defineFailures({ rejected /* status: number; retryable: boolean */, timeout, network });
+export const SendFailures: Failures<{ rejected: { status: number; retryable: boolean }; timeout: {}; network: {} }> =
+  defineFailures({ rejected: z.object({ status: z.number(), retryable: z.boolean() }), timeout: z.object({}),
+    network: z.object({}) });
 export type SendFailure = FailureOf<typeof SendFailures>;
 export interface PushTransport { send(to: PushSubscriptionInput, p: PushPayload, o?: { ttlS?: number; urgency?: Urgency; topic?: string }):
   Promise<Result<"sent" | "gone", SendFailure>> }
@@ -288,7 +308,8 @@ export function createDigest<M>(o: { windowMs: number; clock: Clock; dedupeKey(m
 
 // ./durable (steps only; the app's job system schedules deliver)
 export interface PushJobStore { claim(id: string, leaseS: number): Promise<PushJob | null>; sent(id: string): Promise<void>; failed(id: string, nextAt: number | null): Promise<void> }
-export const DurableFailures = defineFailures({ retry /* nextAt: number */, dropped /* reason: "max_age" | "max_attempts" */ });
+export const DurableFailures: Failures<{ retry: { nextAt: number }; dropped: { reason: "max_age" | "max_attempts" } }> =
+  defineFailures({ retry: z.object({ nextAt: z.number() }), dropped: z.object({ reason: z.enum(["max_age", "max_attempts"]) }) });
 export type DurableFailure = FailureOf<typeof DurableFailures>;
 export function createDurableDelivery(o: { jobs: PushJobStore; notifier: Notifier; clock: Clock; random: Random;
   backoff?: BackoffPolicy; leaseS?: number; maxAgeMs?: number; logger?: Logger }):
@@ -331,9 +352,15 @@ export const CARRIERS = ["cookie", "bearer"] as const;
 export interface SessionPolicy { idleTtlMs: number | null; absoluteTtlMs: number | null; touchThrottleMs: number }
 export interface ValidSession<R extends string> { accountId: string; sessionId: string; role: R; method: AuthMethod; carrier: Carrier;
   audience: string | null; parentSessionId: string | null }
-export const LoginFailures = defineFailures({ invalid_credentials, rate_limited /* retryAfterMs */, password_disabled, account_disabled, link_invalid });
+export const LoginFailures: Failures<{ invalid_credentials: {}; rate_limited: { retryAfterMs: number }; password_disabled: {};
+  account_disabled: {}; link_invalid: {} }> =
+  defineFailures({ invalid_credentials: z.object({}), rate_limited: z.object({ retryAfterMs: z.number() }),
+    password_disabled: z.object({}), account_disabled: z.object({}), link_invalid: z.object({}) });
 export type LoginFailure = FailureOf<typeof LoginFailures>;
-export const AuthFailures = defineFailures({ unauthenticated /* reason: "none" | "unknown" | "expired" | "revoked" */, ambiguous_auth, wrong_audience, no_access });
+export const AuthFailures: Failures<{ unauthenticated: { reason: "none" | "unknown" | "expired" | "revoked" };
+  ambiguous_auth: {}; wrong_audience: {}; no_access: {} }> =
+  defineFailures({ unauthenticated: z.object({ reason: z.enum(["none", "unknown", "expired", "revoked"]) }),
+    ambiguous_auth: z.object({}), wrong_audience: z.object({}), no_access: z.object({}) });
 export type AuthFailure = FailureOf<typeof AuthFailures>;
 export interface AuthCrypto { hashPassword(p: Secret): Promise<string>; verifyPassword(p: Secret, phc: string): Promise<{ ok: boolean; needsRehash: boolean }>; hashToken(t: string): string }
 export type CookieScope = { kind: "host" } | { kind: "domain"; domain: string } | { kind: "loopback" };
@@ -416,9 +443,11 @@ export interface PasskeyStore {
 export interface ChallengeStore { put(kind: ChallengeKind, id: string, c: PendingChallenge): Promise<void>; take(kind: ChallengeKind, id: string): Promise<PendingChallenge | null> }
 export function memoryChallengeStore(o: { maxPendingPerKind: number; clock: Pick<Clock, "now"> }): ChallengeStore;  // single-process
 export interface WebAuthnLib { /* the four @simplewebauthn/server ceremony functions */ }
-export const EnrollFailures = defineFailures({ not_allowed, expired, invalid });
+export const EnrollFailures: Failures<{ not_allowed: {}; expired: {}; invalid: {} }> =
+  defineFailures({ not_allowed: z.object({}), expired: z.object({}), invalid: z.object({}) });
 export type EnrollFailure = FailureOf<typeof EnrollFailures>;
-export const PasskeyRevokeFailures = defineFailures({ not_allowed, not_found });
+export const PasskeyRevokeFailures: Failures<{ not_allowed: {}; not_found: {} }> =
+  defineFailures({ not_allowed: z.object({}), not_found: z.object({}) });
 export type PasskeyRevokeFailure = FailureOf<typeof PasskeyRevokeFailures>;
 export interface Passkeys<R extends string> {
   startRegistration(s: ValidSession<R>): Promise<Result<{ challengeId: string; options: CreationOptionsJSON }, NotAllowed>>;
@@ -456,9 +485,12 @@ export function createPasskeys<R extends string>(auth: Auth<R>, store: PasskeySt
 export const PAIRING_CLOSE_REASONS = ["declined", "expired", "capacity", "unavailable"] as const;
 export const REPLACES = ["active", "revoked"] as const; export type Replaces = (typeof REPLACES)[number] | null;
 export const DEVICE_SOURCES = ["paired", "configured"] as const;
-export const PairingFailures = defineFailures({ invalid_code, not_found, gone, owned_elsewhere, invalid_name });
+export const PairingFailures: Failures<{ invalid_code: {}; not_found: {}; gone: {}; owned_elsewhere: {}; invalid_name: {} }> =
+  defineFailures({ invalid_code: z.object({}), not_found: z.object({}), gone: z.object({}), owned_elsewhere: z.object({}),
+    invalid_name: z.object({}) });
 export type PairingFailure = FailureOf<typeof PairingFailures>;
-export const PairingRequestFailures = defineFailures({ capacity, rate_limited /* retryAfterMs: number */ });
+export const PairingRequestFailures: Failures<{ capacity: {}; rate_limited: { retryAfterMs: number } }> =
+  defineFailures({ capacity: z.object({}), rate_limited: z.object({ retryAfterMs: z.number() }) });
 export type PairingRequestFailure = FailureOf<typeof PairingRequestFailures>;
 export interface PairingChannel { send(token: string): void; close(reason: PairingCloseReason): void; isOpen(): boolean }
 export interface PairingStores {
@@ -509,14 +541,16 @@ export function createPairing<R extends string>(auth: Auth<R>, o: { stores: Pair
 export interface MailAttachment { filename: string; contentType: string; content: Uint8Array }
 export interface MailMessage { messageId: string; to: string; subject: string; text: string; html?: string;
   replyTo?: string; inReplyTo?: string; attachments?: readonly MailAttachment[] }
-export const MailFailures = defineFailures({ failed /* retryable: boolean */, uncertain });   // messages never carry keys or bodies
+export const MailFailures: Failures<{ failed: { retryable: boolean }; uncertain: {} }> =
+  defineFailures({ failed: z.object({ retryable: z.boolean() }), uncertain: z.object({}) });   // messages never carry keys or bodies
 export type MailFailure = FailureOf<typeof MailFailures>;
 export const TRANSPORT_KINDS = ["outbox", "smtp"] as const;
 export interface MailSender { readonly kind: TransportKind; readonly from: string;
   send(m: MailMessage): Promise<Result<{ detail: string; providerId?: string }, MailFailure>> }
 export function isMailAddress(v: string): boolean;
 export function newMessageId(domain: string, random: Random): string;
-export const MessageFailures = defineFailures({ bad_recipient, attachment_too_large, empty_body });
+export const MessageFailures: Failures<{ bad_recipient: {}; attachment_too_large: {}; empty_body: {} }> =
+  defineFailures({ bad_recipient: z.object({}), attachment_too_large: z.object({}), empty_body: z.object({}) });
 export type MessageFailure = FailureOf<typeof MessageFailures>;
 export function checkMessage(m: MailMessage, o?: { maxAttachmentBytes?: number }): Result<void, MessageFailure>;
 export function checkEndpoint(mode: RuntimeMode, e: { host: string; tls: "implicit" | "starttls" | "plain"; allowSelfSigned?: boolean }):

@@ -49,6 +49,62 @@ Copy the block of `pnpm-settings.yaml` into `pnpm-workspace.yaml`. You may add e
 
 Run lint as `oxlint --deny-warnings` and the format check as `biome ci .`.
 
+### Package layout: a neutral root with Node subpaths
+
+A foundation or core package has a platform-neutral root and may add thin Node subpaths. Two tsconfig files
+and one oxlint config give it that split:
+
+```jsonc
+// tsconfig.json: the typecheck over src and test; Node types for the tests and the Node subpaths
+{
+  "extends": ["@keel-kit/dev-config/tsconfig/lib.json"],
+  "compilerOptions": {
+    "customConditions": ["keel-source"],
+    "lib": ["es2024", "dom"],
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["src", "test"]
+}
+
+// tsconfig.build.json: src to dist, neutral; each Node subpath file starts with
+// /// <reference types="node" />
+{
+  "extends": ["@keel-kit/dev-config/tsconfig/lib.json", "@keel-kit/dev-config/tsconfig/neutral.json"],
+  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "include": ["src"]
+}
+
+// .oxlintrc.json in the package: neutral by default, Node allowed in the Node subpaths and tests
+{
+  "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
+  "overrides": [
+    {
+      "files": ["src/node.ts", "test/**", "*.config.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}
+```
+
+Scripts: `"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit"`, `"build": "tsc -p
+tsconfig.build.json"`. oxlint-neutral is what keeps the root free of Node; tsc cannot:
+
+- `lib` and `types` apply to a whole program, not to a file. A Node subpath in the neutral build program
+  fails without Node types, and the `/// <reference types="node" />` that fixes it makes `process` and
+  `node:*` imports type-check in the root as well.
+- The workspace `oxlint` run picks up the package's `.oxlintrc.json` for the files below it, in place of the
+  root config. A `node:*` import or `process` in the root entry fails lint; the same lines in a file listed in
+  the override pass. Override blocks take no `extends`, so the package extends the neutral preset and the
+  override switches its three platform rules off.
+- New files under `src` are neutral until they are added to the override.
+- Declaration files keep a relative `.ts` import specifier (`import type ... from "./index.ts"`);
+  TypeScript resolves it to the shipped `.d.ts`, so consumers type-check.
+
 ## Seams
 
 None. The presets name no project path and no export condition; projects add DOM lib, `jsx`, `paths` and

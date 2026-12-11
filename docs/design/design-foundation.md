@@ -226,8 +226,9 @@ export const THEME_JSON_SCHEMA: Readonly<Record<string, unknown>>;              
 export type Theme<Id extends string = string> = ThemeDocument<Id> & { readonly [checked]: true };
 export type ThemeIssueKind = "schema"|"contrast"|"material-legibility"|"series-distance"|"field-text-floor"|"concentric"|"inert";
 export interface ThemeIssue { kind: ThemeIssueKind; path: string; message: string; mode?: Mode; form?: Form; ratio?: number; min?: number }
-export const ThemeFailures = defineFailures({ invalid: z.object({ issues: z.array(ThemeIssueSchema) }),
-  "unknown-version": z.object({ version: z.number() }) });
+export const ThemeFailures: Failures<{ invalid: { issues: ThemeIssue[] }; "unknown-version": { version: number } }> =
+  defineFailures({ invalid: z.object({ issues: z.array(ThemeIssueSchema) }),
+    "unknown-version": z.object({ version: z.number() }) });
 export type ThemeFailure = FailureOf<typeof ThemeFailures>;
 export interface Parsed<Id extends string> { theme: Theme<Id>; issues: readonly ThemeIssue[]; replaced: readonly { path: string; from: string; to: string }[] }
 export function migrateTheme(doc: unknown): Result<{ doc: unknown; applied: readonly number[] }, ThemeFailure>;

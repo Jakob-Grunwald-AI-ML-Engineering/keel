@@ -1,0 +1,24 @@
+{
+  "results": [
+    { "ok": true, "value": { "written": true } },
+    {
+      "ok": false,
+      "error": {
+        "kind": "drift",
+        "message": "snapshot changed",
+        "path": "a.snap",
+        "diff": "-a\n+b"
+      }
+    },
+    { "ok": false, "error": { "kind": "aborted", "message": "stopped" } },
+    {
+      "ok": false,
+      "error": { "kind": "rate_limited", "message": "slow down", "retryAfterSeconds": 3 }
+    },
+    { "ok": false, "error": { "kind": "rate_limited", "message": "slow down" } }
+  ],
+  "errorBodies": [
+    { "error": "rate_limited", "message": "slow down", "requestId": "r-1", "retryAfterSeconds": 3 },
+    { "error": "invalid_body", "field": "name" }
+  ]
+}

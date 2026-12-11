@@ -23,7 +23,7 @@ All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a pee
 ```ts
 import type { AgentRequest, AgentCommand, AgentEventBody, AnswerDecision, AskLimits, DecidedBy, InprocTool, Json, Question } from "agent-contract";
 import type { EventTypeRegistry, Sink } from "event-log";  import type { LogRow } from "event-log/feed";
-import type { Result } from "result";  import type { IdSource } from "base";  import type { Logger } from "log";
+import type { Result, Failures, FailureOf } from "result";  import type { IdSource } from "base";  import type { Logger } from "log";
 // "." neutral
 export declare const AskFailures: Failures<{ not_an_object: {}; no_questions: {}; too_many_questions: { got: number; max: number };
   blank_question: { question: number }; duplicate_question: { question: number }; too_few_options: { question: number };
@@ -103,8 +103,9 @@ export interface KindSpec<P extends Json> { mode: "deferred" | "in_turn"; schema
   precheck?(p: P): Promise<"allow" | "needs_approval" | "refuse">; afterInterrupt?(progress?: Json): "resumable" | "uncertain";
   apply?(p: P, a: Approval, ctx: { progress(x: Json): Promise<void>; signal: AbortSignal }): Promise<ApplyOutcome> }
 export declare function defineKind<P extends Json>(k: KindSpec<P>): KindSpec<Json>;
-export declare const GateFailures: Failures<{ missing; wrong_status; stale_hash; tampered; expired; forbidden; conflict; invalid_payload;
-  not_editable; needs_person; too_many_open; unknown_kind; refused_by_kind; request_gone }>;
+export declare const GateFailures: Failures<{ missing: {}; wrong_status: {}; stale_hash: {}; tampered: {}; expired: {}; forbidden: {};
+  conflict: {}; invalid_payload: {}; not_editable: {}; needs_person: {}; too_many_open: {}; unknown_kind: {}; refused_by_kind: {};
+  request_gone: {} }>;
 export type GateFailure = FailureOf<typeof GateFailures>;
 export type ProposalEventBody = { type: "proposal.opened"; proposal: ProposalView } | { type: "proposal.progress"; id: string; progress: Json };
 export declare const proposalEventTypes: EventTypeRegistry;          // prefix "proposal.", version 1
@@ -281,8 +282,9 @@ export declare function loadOnnxEmbedder(dir: string, spec: ModelSpec, o: { batc
 ```ts
 import type { AgentBackend, AgentEventBody, Json, Part, StartSpec, Usage } from "agent-contract";  import type { MessagesClient } from "agent-contract/messages";
 import type { BackoffPolicy, Clock, Limiter, Random } from "base";  import type { Budget, Money, PriceEntry } from "model-budget";
-export declare const CallFailures: Failures<{ timeout; rate_limited: { retryAfterMs?: number }; usage_limited: { resetsAt?: number }; overloaded;
-  truncated; invalid_output; refused; model_mismatch: { got: string }; auth; budget_exhausted; busy; aborted; unavailable; error }>;
+export declare const CallFailures: Failures<{ timeout: {}; rate_limited: { retryAfterMs?: number }; usage_limited: { resetsAt?: number };
+  overloaded: {}; truncated: {}; invalid_output: {}; refused: {}; model_mismatch: { got: string }; auth: {}; budget_exhausted: {}; busy: {};
+  aborted: {}; unavailable: {}; error: {} }>;
 export type CallFailure = FailureOf<typeof CallFailures>;
 export declare const RETRYABLE: Readonly<Record<CallFailure["kind"], boolean>>;     // never: usage_limited, timeout, auth, model_mismatch
 export interface RawRequest { model: string; system: string; input: Part[]; jsonSchema: Json; maxOutputTokens: number }
