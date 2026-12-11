@@ -1,0 +1,138 @@
+# keel architecture
+
+Status: **designed, not built.** This document is the map; each domain has its own design document under
+[`design/`](design/). Decisions taken so far and the ones still open are listed below.
+
+## What keel is
+
+keel is a toolkit of small packages for building AI-centred web and phone apps: agent sessions, a themeable
+design language with enforced primitives, chat and shell, realtime data, an application server kit, and the
+tools agents use to drive browsers and phones.
+
+It is designed as the toolkit we want to have, with the existing projects as evidence: each package keeps the
+lessons an existing implementation paid for and fixes what was rushed or inconsistent. A package does not need
+a consumer on day one. Over time every project that inspired a package adopts it, and its own copy is deleted.
+
+The first app built on keel is galley, a private assistant app.
+
+## Design rules
+
+- **One owner per fact.** A concept is defined in exactly one package and imported everywhere else. The package
+  map in [`design/package-map.json`](design/package-map.json) is the source of truth for names, layers and
+  dependencies.
+- **Brand-free.** No project, client, machine or personal names in package names, code, schemas, defaults or
+  fixtures. Projects pass them in. A leak guard enforces this. Design documents may name source projects as
+  lineage.
+- **Layers.** `foundation < core < adapter < kit < surface`, with `tooling` beside them. A package may depend
+  only on its own layer or below. No runtime package depends on a tooling package. The graph has no cycles.
+- **Neutral cores, thin adapters.** Foundation and core packages run on any platform. Node, browser and React
+  Native bindings sit in adapters or in named subpaths.
+- **Injected seams.** Time, randomness, ids, fetch, sockets, storage, process spawning and logging come in
+  through a dependencies object, never from globals. The shared ones live in `base` and `log`.
+- **One error model.** Expected failures are `Result` values from `result` with declared failure kinds. Code
+  throws only for bugs.
+- **One form of conformance kit.** The owner of a seam ships its contract and its fakes under `./testing`.
+  Every implementation of the seam, real or fake, passes the same named cases.
+- **One event vocabulary from agent to screen.** Agent backends emit item-keyed events, the log stores them
+  untranslated, and the chat fold reads them. Every stored event type is registered and versioned.
+- **A theme is one document.** It defines a whole design language and every primitive obeys it. Application
+  code is assembled from primitives only, and lint rules plus a scanner make anything else a failing check.
+- **One CLI version per backend release.** Each agent backend that drives a CLI ships its own pin and installs
+  exactly that version. Nothing falls back to another version or to `PATH`.
+- **No speculative features.** Every element traces to a need seen in a project or to a stated goal.
+
+## Domains
+
+| Domain | What it provides | Packages | Design |
+|---|---|---|---|
+| Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, release and deploy path | 11 | [toolkit-platform](design/toolkit-platform.md) |
+| Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
+| Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 10 | [design-foundation](design/design-foundation.md) |
+| Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health | 8 | [app-surface](design/app-surface.md) |
+| Realtime and data | Sequenced event log with stores and transports, Postgres and SQLite kits, file store, jobs | 12 | [realtime-data](design/realtime-data.md) |
+| Application server kit | Environment contract, logging, HTTP guards, lifecycle, auth, passkeys, pairing, push, mail | 9 | [app-server](design/app-server.md) |
+| AI and automation | Question rules, approval gate, model budget, model client, structured calls, judge, embeddings | 7 | [ai-and-automation](design/ai-and-automation.md) |
+| Interaction drivers | One browser package, the `drive` command, process ownership, iOS and Android drivers, on-device measurement | 8 | [interaction-drivers](design/interaction-drivers.md) |
+
+## Build order
+
+Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
+dependencies do not constrain a package's wave.
+
+| Wave | Packages |
+|---|---|
+| 1 | `dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons` |
+| 2 | `base`, `log`, `cron`, `guards`, `consumer-check` |
+| 3 | `toolkit-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive` |
+| 4 | `ci-workflows`, `test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`, `pg-test`, `proc`, `measure-harness` |
+| 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser` |
+| 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
+| 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
+| 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio` |
+| 9 | `structured-call`, `ui-native`, `android`, `event-log-sqlite` |
+| 10 | `judge` |
+
+`k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
+
+## Decisions
+
+| Decision | Outcome |
+|---|---|
+| Rendering stack | A neutral core, the React DOM renderer `ui-web` first, the React Native renderer `ui-native` later, both held to one conformance kit. React Native Web is not the web renderer |
+| Web apps built on React Native Web | Move from React Native Web to `ui-web` after `ui-native`'s first cut; themes and tokens are adopted at once |
+| Consent before an agent controls a physical phone | A line in the chat. The time-boxed claim stays for mutual exclusion and handback between sessions |
+| Auth | keel's own packages, not better-auth |
+| Router for the app shell | keel's own navigator |
+| Locales | English and German for keel's own message namespaces |
+
+## Open decisions
+
+| Decision | Options | Waits on it |
+|---|---|---|
+| Registry and visibility | Public npm with a public MIT repository after a leak scan; private GitHub Packages with vendored bundles for consumers without a registry token; public packages from a private repository | First publish of wave 1; how `drive-cli` is distributed |
+| Languages of the first app | Each extra language is one translation pack per namespace | `copy` translation packs |
+
+## Measurements before choices are final
+
+Facts the design could not establish by reading are measured on the real thing, and each domain document
+lists its own. The ones that can change the design:
+
+- **Rendering.** `ui-web`'s first cut is measured against the best existing screens in an installed web app on
+  an iPhone: scrolling, keyboard behaviour, transcript anchoring and frame pacing must match within one frame.
+- **Agent CLIs.** Each restrictive start option (tool allow-list, setting sources, system-prompt append) is
+  proven by a probe against the pinned CLI before a backend claims it.
+
+## Not in keel
+
+What was considered and deliberately left out.
+
+- **Stay in the platform repository:** Claude Code hook helpers, launchd and systemd installers,
+  the deploy kustomize component, the simulator guard, the Appium and tunnel services, and all agent guidance
+  (skills and rules). keel holds the mechanics; guidance says when to use them.
+- **Stay product code:** time tracking, worktree and plugin handling, login-shell environment resolution,
+  test sharding.
+- **Not built until someone needs them:** a data-visualisation package, an app starter template, Android
+  emulator control, cross-host locks, a Python twin of the browser package.
+- **Written in the first app against keel's contracts:** Postgres implementations of the session, proposal,
+  budget and chat stores, and the app's own agent tools.
+
+## Seams to settle when the package is built
+
+Small items that are still open. Each belongs to the issue that builds the package.
+
+- `result`: define `FailureIn`, `FailureOf` and `WireFailure`; make the failure-definition notation match its
+  use in `base` and `event-log`; say what the wire-compatibility test checks on a first release.
+- `event-log`: give `EventLog` the write method `createSink` needs; define `ReaderInput` and `ReaderState`;
+  export the built-in `log.` registry; state what `prune` does and what `Head.size` counts.
+- Package map: `toolkit-check` expects `keel-map.json` at the repository root with structured dependency
+  entries. Convert `docs/design/package-map.json` when the workspace is set up.
+- `http-guard`, `lifecycle` and `pg-kit`: a few failure types used in `Result` positions are not yet declared
+  as failure sets.
+- `agent-claude-cli`: the fixture recorder must not ship in the published probe subpath; it belongs with the
+  backend's unpublished tests or in `agent-conformance`.
+- `agent-contract`: the model step meter seam needs its contract and fake at its owner.
+- `theme` and `ui-conformance`: name `ui-conformance`'s self-tests among the callers that pass a snapshot
+  callback.
+- `theme-studio`: state that it is built from primitives only and passes the app profile of `ui-guard`.
+- `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
+  "the lowest version whose suites pass without flags".

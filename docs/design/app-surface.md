@@ -1,0 +1,503 @@
+# Application surface
+
+This domain provides the parts of an app that people touch, apart from the primitives themselves: words and locales, device facts, the chat model and chat surface, the application shell and routes, installable-app support, agent-to-UI client tools and client health reporting. It rests on five principles. Every word shown is a `Label`, and every view row comes from agent-contract's fold. Application code, including keel's own application packages, renders only `PrimitiveComponents<R>` and passes ui-guard's strict app profile, including `no-literal-copy`. State and derivations are pure and platform-neutral, and DOM glue lives only in `./web` and `./worker` subpaths. Seams are injected, with time, ids, randomness and fetch taken from `base`. Expected failures are `Result` values.
+
+## Packages
+
+| Package | Layer | Wave | Purpose |
+|---|---|---|---|
+| copy | core | 3 | Typed message catalogs; the single owner of MessageRef, Label, Formatter and createFormatter; `./react` provider. |
+| device | core | 5 | Device facts: key-value storage seam with schema-checked items, display mode, tab id, form breakpoint, keyboard slot. |
+| chat-state | core | 6 | Renderer-neutral chat model per session key over an injected LogFeed: rows, optimistic sends, ask fold, httpTransport. |
+| app-shell | kit | 6 | Where a project plugs in: typed manifest, own navigator and route model, layer stack, shells and chat placement. |
+| installable | adapter (browser) | 6 | Install prompt, update model, ReloadHolds, service-worker push branch, push opt-in, presence reporter, badge. |
+| chat-ui | surface | 7 | The chat surface from primitives over chat-state: transcript, composer, tool chains, one RequestCard, proposal rows. |
+| agent-view | core | 8 | Lets the agent act on what the person sees: registered views, typed actions and anchors served as client tools. |
+| client-health | core | 8 | Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest. |
+
+Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
+
+### copy
+
+- **What it is**: Typed message catalogs per namespace. Placeholders, plural forms, select cases and rich tag slots are checked at the type level. The package also holds typed per-locale structured content, translation packs that an app registers by namespace id, and explicit locale negotiation with no fallback chains. It is the only owner of `MessageRef`, `Label`, the `Formatter` interface and its single Intl implementation.
+- **Public surface**:
+```ts
+import type { Clock } from "base"; import type { Result } from "result";
+export type MessageSource = string | { plural: string; forms: PluralForms } | { select: string; cases: SelectCases } | { rich: string };
+export type Catalog = Readonly<Record<string, MessageSource>>;
+export interface CopyNamespace<Id extends string = string, C extends Catalog = Catalog, T = never> { id: Id; baseLocale: string; messages: C;
+  translations: Readonly<Record<string, Translation<C>>>; content?: Readonly<Record<string, T>> }
+export function defineCopy<const Id extends string, const C extends Catalog, T = never>(o: {...}): CopyNamespace<Id, C, T>;
+export interface TranslationPack<Id extends string = string> { ns: Id; locale: string; messages: unknown; content?: unknown }
+export function translate<Id extends string, C extends Catalog, T>(ns: CopyNamespace<Id, C, T>, locale: string, m: Translation<C>, content?: T): TranslationPack<Id>;
+export interface MessageRef<Id extends string = string> { ns: Id; key: string; args?: Readonly<Record<string, string | number>> }
+export function msg<Id extends string, C extends Catalog, K extends keyof C & string>(ns: CopyNamespace<Id, C, any>, key: K, ...args: ArgsTuple<C[K]>): MessageRef<Id>;
+export type Label = MessageRef | { readonly data: string };          // data: words a person or the agent wrote, shown as is
+export type RichSegment = { text: string } | { tag: string; text: string };
+export interface Copy<C extends Catalog, T = never> { locale: string; t<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): string;
+  rich<K extends keyof C & string>(key: K, a?: ArgsOf<C[K]>): readonly RichSegment[]; content(): T }
+export interface CopyRuntime { locale: string; bind<C extends Catalog, T>(ns: CopyNamespace<string, C, T>): Copy<C, T>; text(l: Label): string; segments(l: Label): readonly RichSegment[] }
+export const CopyFailures = defineFailures({ missing_locale: {}, missing_namespace: {} });
+export type CopyFailure = FailureOf<typeof CopyFailures>;
+export function createCopyRuntime(o: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[]; locale: string }): Result<CopyRuntime, CopyFailure>;
+export function supportedLocales(ns: readonly CopyNamespace[], packs?: readonly TranslationPack[]): readonly string[]; // intersection
+export function negotiateLocale(requested: readonly string[], supported: readonly string[], defaultLocale: string): string;
+export interface LocaleChoice { locale: string | "system" }
+export interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoice): Promise<void> }
+export interface Formatter { readonly locale: string; time(d: Date, style: "compact" | "relative" | "clock"): string; count(n: number): string; list(items: readonly string[]): string }
+export function createFormatter(locale: string, clock: Pick<Clock, "now">): Formatter;   // the only Formatter implementation
+// ./react: CopyProvider({ namespaces, packs?, defaultLocale, store?, children }), useCopy(ns), useLabel(), useLocale(), useFormatter()
+// ./testing: catalogContract, describeCatalogConformance(make, api), localeStoreContract, describeLocaleStoreConformance(make, api),
+//   formatterContract, describeFormatterConformance(make, api)
+// ./testing/locale-store: memoryLocaleStore(init?)   ./testing/formatter: fixedFormatter(locale: string, nowMs: number): Formatter
+```
+- **Depends on**: base, result, contract-kit (`./testing` only), zod (peer), react (peer, `./react` only).
+- **Injected seams**: LocaleStore; Formatter (the seam whose only implementation is `createFormatter`); Clock (`now` only) for relative time; namespaces and packs passed in by the app and by each keel package; the app's declared `defaultLocale`. copy's `keel.seams` is `['locale-store', 'formatter']`.
+- **Conformance kit**: `catalogContract` checks placeholder and rich-tag parity per locale, plural forms against `Intl.PluralRules`, identical select cases, content totality per locale, and no empty or space-padded strings. Every keel namespace (`chat`, `shell`, `installable`, `health`, `agent-view`) runs it in its own package, and apps run it over their namespaces plus packs. Type tests check that a missing or extra argument, a missing translation key, a wrong select case and `msg()` with an unknown key fail to compile. A contract case checks that `translate(chatCopy, "es")` registered in CopyProvider is what `useCopy(chatCopy)` returns. `formatterContract` pins the en and de outputs on fixed dates as its cases. `fixedFormatter` in `./testing/formatter` is `createFormatter` over a fixed clock. `localeStoreContract` covers a round trip and null when empty. A CI timing check records the typecheck cost of a 500-key catalog.
+- **Lineage**:
+  - the site repository `src/i18n/{types,de,en}.ts`: keeps the typed total content object per locale. It becomes a namespace's `content`, and links inside sentences become rich slots.
+  - mobile-code `chat/thread/working-verbs.ts`, `shell/*` literals and core `primitives.ts` state words: keeps one table for state words. Literals become MessageRefs, enforced by `no-literal-copy`.
+  - ui-web's default Intl Formatter: replaced by `createFormatter`. ui-web has no formatter of its own.
+- **Not included**: ICU strings parsed at run time, i18next and FormatJS (typed objects cover the need without a parser); locale fallback chains (they hide untranslated keys); right-to-left layout (no repository targets one); extraction tooling (keys are typed at the call site).
+
+### device
+
+- **What it is**: The one owner of the device facts every application package needs. It holds a synchronous key-value storage seam with prefixing and schema-checked items, display mode, the per-tab id, the single form breakpoint and its form source, and the one keyboard slot per device, which coordinates over ui-contracts' ViewportSource.
+- **Public surface**:
+```ts
+import type { z } from "zod"; import type { Form, ViewportSource } from "ui-contracts"; import type { Cancel, Random } from "base";
+export interface KeyValueStorage { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void; keys(): readonly string[] } // never throws
+export function prefixed(s: KeyValueStorage, prefix: string): KeyValueStorage;          // `${prefix}.${key}`
+export interface StoredItem<T> { load(): T | undefined; save(v: T): void; clear(): void }
+export function storedItem<T>(s: KeyValueStorage, key: string, schema: z.ZodType<T>): StoredItem<T>; // unreadable or invalid => undefined
+export const FORM_BREAKPOINT_PX = 768;
+export function formForWidth(width: number): Form;
+export interface FormSource { get(): Form; subscribe(cb: (f: Form) => void): Cancel }
+export interface KeyboardSlot { hold(owner: string, mode: "freeze" | "default"): Cancel; readonly owner: string | null; readonly inset: number; subscribe(cb: () => void): Cancel }
+export function createKeyboardSlot(viewport: ViewportSource, o: { defaultHeight: number }): KeyboardSlot;
+export interface DisplayMode { standalone: boolean; ios: boolean }
+// ./web (browser)
+export function browserStorage(kind: "local" | "session", win?: Window): KeyValueStorage | null; // null when storage is blocked
+export function displayMode(win?: Window): DisplayMode;
+export function tabId(session: KeyValueStorage, random: Random): string;   // stable across a reload of one tab, distinct per tab
+export function widthFormSource(win?: Window): FormSource;                 // matchMedia on FORM_BREAKPOINT_PX
+// ./testing: keyValueStorageContract, describeKeyValueStorageConformance(make, api), formSourceContract, KEYBOARD_TRACES
+// ./testing/key-value-storage: memoryStorage(init?)   ./testing/form-source: memoryFormSource(f)
+```
+- **Depends on**: ui-contracts (Form, ViewportSource types; `./testing/viewport` in tests), base, contract-kit (`./testing` only), zod (peer).
+- **Injected seams**: ViewportSource (ui-web's default is focus-gated and baseline-sampled); the storage backend; Random for tab ids.
+- **Conformance kit**: `keyValueStorageContract` checks a round trip, that `keys()` reflects removals, that `prefixed()` isolates two prefixes, and that a throwing backend becomes null or a no-op. storedItem fixtures turn invalid JSON or a schema mismatch into undefined. `KEYBOARD_TRACES` run in device's own tests against the viewport fake from `ui-contracts/testing/viewport`. They check an A-to-B handover without a release flash, that freeze keeps the inset, that an evicted owner is not refocused, and that the post-dismiss stuck inset (WebKit #265578) is not passed through while no field has focus. There is a formForWidth table at 767, 768 and 769, and a tabId test with two session storages.
+- **Lineage**:
+  - mobile-code `chat/composer/keyboard-slot.ts`, `shell/useLayoutMode.ts`, `runtime/display-mode.ts`: keeps one slot per device (#803), two forms at 768 px, and display mode in one module. The slot was module state writing a root CSS variable and was imported by Popover. It is now an injected instance.
+  - mobile-code storage shapes (client-health env storage, updater storage, install-prompt prefix, shell prefs) become one seam with one fake.
+- **Not included**: a third form tier (mobile-code #792); keyboard measurement (ui-web's ViewportSource does it); async or IndexedDB storage (no device-local need is async).
+
+### chat-state
+
+- **What it is**: The renderer-neutral chat model, with one store per session `key` over an injected `LogFeed`. It folds agent rows with agent-contract's `applyEvents` and adds optimistic sends, settings, drafts, connection state and a read-only mode for past sessions. It derives closed view rows with stable identity, a neutral author, and waiting and subagent nesting on chains. It ships `askProductFold`, so suspended asks become request rows, and `httpTransport`, which speaks the dispatch wire schema.
+- **Public surface**:
+```ts
+import type { Clock, IdSource, Json, FetchLike, Cancel } from "base"; import type { Result } from "result";
+import type { LogFeed, LogRow } from "event-log/feed"; import type { Label } from "copy";
+import type { AgentCommand, AgentRequest, AnswerDecision, DecidedBy, Decision, Part, Settings, Settled, ToolCall } from "agent-contract";
+import type { Transcript, TranscriptItem } from "agent-contract/transcript"; import type { DispatchRequest } from "agent-contract/wire";
+export const CHAT_ROW_KINDS = ["prompt", "text", "chain", "request", "notice", "boundary", "turn", "product"] as const;
+export type Author = { role: "person"; id: string } | { role: "assistant" } | { role: "subagent"; agentId: string };
+export type ChatRow =
+  | { kind: "prompt"; key: string; author: Author; parts: readonly Part[]; delivery: Delivery | "sending" | "send_failed"; failure?: Label }
+  | { kind: "text"; key: string; author: Author; text: string; streaming: boolean }
+  | { kind: "chain"; key: string; steps: readonly ChainStep[]; running: boolean; waiting: boolean }   // key = first step's itemId
+  | { kind: "request"; key: string; via: "session" | "ask"; request: AgentRequest; state: "open" | "answered" | "cancelled" | "expired";
+      decision?: Decision; by?: DecidedBy; refusal?: Label }
+  | { kind: "notice"; key: string; notice: Notice } | { kind: "boundary"; key: string }
+  | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
+  | { kind: "product"; key: string; type: string; data: Json };
+export interface ToolView { title: Label; subject?: string; body: ToolBody }      // TOOL_VIEW_BODIES: code | ansi | markdown | pairs | none
+export interface ToolPresenters { byFamily: Record<ToolFamily, ToolPresenter>; byName?: Record<string, ToolPresenter> }
+export declare const defaultPresenters: ToolPresenters["byFamily"];               // return Labels in the chat namespace
+export interface ProductFold { prefix: string; key(r: LogRow): string; fold(prev: Json | undefined, r: LogRow): Json | undefined;
+  row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined } // requestKey whose row it replaces
+export declare const askProductFold: ProductFold;                                  // ask.openAsks -> request rows with via "ask"
+export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox }, o: RowOptions): readonly ChatRow[];
+export const TransportFailures = defineFailures({ unauthorized: {}, forbidden: {}, offline: {}, rejected: {}, invalid: {} });
+export type TransportFailure = FailureOf<typeof TransportFailures>;
+export type TransportResult = Result<Settled, TransportFailure>;
+export interface ChatTransport { dispatch(req: DispatchRequest): Promise<TransportResult> }   // never rejects
+export function httpTransport(o: { fetch: FetchLike; url: string }): ChatTransport;
+  // 200 Settled; ErrorBody 400 invalid, 401 unauthorized, 403 forbidden, 409 or network failure offline
+export interface ChatState { key: string; mode: "live" | "read-only"; rows: readonly ChatRow[]; transcript: Transcript; settings: Settings;
+  pendingSettings?: Settings; offers?: Transcript["offers"]; connection: "connecting" | "live" | "resyncing" | "offline"; busy: boolean; draft: Draft; auth: "ok" | "expired" }
+export interface ChatStore { getState(): ChatState; subscribe(cb: () => void): Cancel;
+  send(parts?: readonly Part[]): Promise<TransportResult>; retry(clientId: string): Promise<TransportResult>; withdraw(clientId: string): Promise<TransportResult>;
+  interrupt(): Promise<TransportResult>; configure(s: Settings): Promise<TransportResult>;
+  respond(requestKey: string, d: Decision): Promise<TransportResult>;               // checkDecision first; a request_closed seen first wins
+  answerAsk(askId: string, d: AnswerDecision): Promise<TransportResult>;
+    // dispatches ask.answerSend's send (meta {askId, askAnswer, actor?}); the server's ask askCloser tap writes ask.closed when the prompt lands
+  setDraft(d: Draft): void; dispose(): void }
+export function createChatStore(o: { key: string; feed: LogFeed; transport?: ChatTransport /* absent: read-only */; clock: Clock; ids: IdSource;
+  tabId?: string; meta(): Record<string, Json>; rows: RowOptions; drafts?: DraftStore; logger?: Logger }): ChatStore;
+export function permissionChoices(r: AgentRequest): readonly PermissionChoice[];  // only what was offered; deny may carry feedback
+export const FormFailures = defineFailures({ unsupported_schema: { path: string } });
+export type FormFailure = FailureOf<typeof FormFailures>;
+export const SubmitFailures = defineFailures({ invalid_fields: { fields: string[] } });
+export type SubmitFailure = FailureOf<typeof SubmitFailures>;
+export function formFields(schema: Json): Result<readonly FormField[], FormFailure>;  // FORM_FIELD_KINDS: text multiline number boolean choice
+export function submitDecision(f: readonly FormField[], v: Record<string, Json>): Result<SubmitDecision, SubmitFailure>;
+export function drainStep(revealed: number, target: number, dtMs: number, windowMs?: number): number;  // 250 ms default
+export declare const chatCopy: CopyNamespace<"chat">;
+// ./threads: ThreadSummary { key; title: Label; updatedAt; phase; unseen }, ThreadSource, orderThreads   ./ansi: parseAnsi
+// ./testing: chatTransportContract, draftStoreContract, threadSourceContract (+ describe…Conformance), ROW_GOLDENS
+// ./testing/transport, ./testing/draft-store, ./testing/thread-source: the fakes
+```
+- **Depends on**: agent-contract (root, `./transcript`, `./wire`; `./testing/backend` in tests), ask (`./form` and `./suspend`), event-log (`./feed` types; `./testing/log-feed` in tests), copy, base, result, log (Logger type), contract-kit (`./testing` only).
+- **Injected seams**: LogFeed (the instance comes from log-stream/client `createLogFeed`); ChatTransport; ThreadSource; DraftStore; Clock and IdSource; `tabId`, passed into DispatchRequest; `meta()` (for example `{author: personId}`); authorOf, ToolPresenters and ProductFolds from the project.
+- **Conformance kit**: `ROW_GOLDENS` are recorded from `agent-contract/testing/backend` `createScriptedBackend` for every role and cover:
+  - a plain turn;
+  - a chain with reasoning and a running tool;
+  - prose ending a chain, and a decision never joining one;
+  - a step waiting on a request, and a subagent launcher waiting on its child's request (#1968);
+  - subagent nesting;
+  - a question answered, expired or rebuilt after a reset;
+  - a policy deny, and a deny with feedback;
+  - a seq gap;
+  - foreign `ui.*` rows, which never become chat rows;
+  - an `ask.posted` that becomes a request row with via `ask`;
+  - an open in-turn proposal hiding its request row.
+
+  Streaming goldens check that live append-shaped `item_delta` rows and a collapsed extend entry after reconnect produce the same rows. Reconnect mid-stream is covered by log-stream's transport conformance suite. Identity cases: a second tool keeps the chain key, and an optimistic prompt keeps its clientId through item_open. Store cases:
+  - send, refusal, retry and withdraw;
+  - `offline` marks a send as send_failed;
+  - `unauthorized` sets auth to expired;
+  - `rejected` keeps a card open with the refusal;
+  - a read-only store refuses sends;
+  - configure reflects pending settings;
+  - a request_closed arriving before respond settles wins, with no flash (timetracking `QuestionCard.tsx:43`).
+
+  Every PermissionChoice and submitDecision output passes checkDecision. `httpTransport` maps each ErrorBody status. Contracts run through contract-kit `runContract`. Tests take `memoryLogFeed` from `event-log/testing/log-feed` and the fake clock from `base/testing/clock`.
+- **Lineage**:
+  - nestfinder `dock/chat-store.ts:363-372`, `event-stream.ts`, `approval-summary.ts`: keeps a pure reducer with a seq cursor, a reset that keeps the cursor, and pending cards rehydrated from the snapshot. It had its own wire union, product cases in the reducer, and cards calling the API. These become agent-contract's fold, ProductFolds and an injected transport.
+  - mobile-code `chat/core/chain-group.ts` (#725, #1992), `awaiting-calls.ts` (#1968), `smooth-drain.ts`, `ansi.ts`: keeps run-of-steps grouping, keys seated at open, "Needs your input", the 250 ms drain and the ANSI parser. Rows now derive from the neutral Transcript instead of MessageData and the app store.
+  - timetracking `chat/chat-reducer.ts`, `home/ModelSwitch.tsx`, `home/useThread.ts`: keeps hydrated answered and expired states and per-thread model switching. Text deltas were unkeyed and the model choice lived in UI state. Items are now keyed, and `configure` goes through the store.
+- **Not included**: a second fold or seq handling (agent-contract and event-log own them); the SSE client (log-stream/client); question form state (`ask/form`); slash commands, mentions, goals and skills (product features, not shared); a secret form field kind (a submitted Decision is persisted in request_closed, so credential entry is a product flow); attachments other than image Parts.
+
+### app-shell
+
+- **What it is**: The place where a project plugs in. It holds a small typed manifest (domains, pages, nav groups, settings sections, dynamic routes, chat placement per form, history mode), runtime nav sources, and keel's own navigator over a manifest-derived route codec. Back closes the top layer first, the URL is always the route's projection, and deep links boot through a gated resolver. Phone and desktop shells and a chat dock are built from primitives only.
+- **Public surface**:
+```ts
+import type { Form, PrimitiveComponents, UiRegistry, IconOf, ScrollMemory } from "ui-contracts"; import type { MessageRef, Label } from "copy";
+import type { KeyboardSlot, KeyValueStorage, FormSource } from "device"; import type { LogFeed, LogRow } from "event-log/feed"; import type { Cancel } from "base";
+export interface PageSpec<I extends string> { id: string; path: `/${string}`; title: MessageRef; icon?: I; order: number; nav: boolean; forms?: readonly Form[] }
+export interface DomainModule<I extends string, C> { id: string; group: NavGroup; pages: readonly PageSpec<I>[]; components: Record<string, C>; settings?: readonly SettingsSection<C>[] }
+export interface DynamicRoute<C> { id: string; pattern: `/${string}:${string}`; component: C }
+export interface NavSource<I extends string> { id: string; group: NavGroup; entries(): readonly NavEntry<I>[]; subscribe(cb: () => void): Cancel } // NavEntry.title: Label
+export const CHAT_PLACEMENTS = ["dock", "home"] as const; export const HISTORY_MODES = ["pages", "dismiss-only"] as const;
+export interface AppManifest<I extends string, C> { id: string; home: string; domains: readonly DomainModule<I, C>[]; dynamic?: readonly DynamicRoute<C>[];
+  chat?: { placement: Record<Form, (typeof CHAT_PLACEMENTS)[number]>; title: MessageRef }; history: (typeof HISTORY_MODES)[number] }
+export function defineApp<const I extends string, C, const M extends AppManifest<I, C>>(m: M): M;  // InvariantError on duplicate id/path, unknown home, pattern clash
+export interface Route { page: string; params: Record<string, string>; search: Record<string, string> }
+export interface RouteCodec { parse(url: URL): Route | undefined; format(r: Route): string }
+export function routeCodec(app: AppManifest<string, unknown>): RouteCodec;
+export const LAYER_KINDS = ["drawer", "dock", "aside", "sheet", "peek", "menu", "overlay"] as const;
+export function layerStep(s: readonly Layer[], e: LayerEvent, mode: HistoryMode, atRoot: boolean): { stack: readonly Layer[]; effect: LayerEffect };
+export interface ProductEvents { subscribe(prefix: string, cb: (r: LogRow) => void): Cancel; subscribeReset(cb: () => void): Cancel }
+export function productEventsFromFeed(feed: LogFeed): ProductEvents;
+export interface PageContext { params: Route["params"]; search: Route["search"]; events?: ProductEvents; open(page: string, params?: Record<string, string>, search?: Record<string, string>): void; back(fallback: string): void }
+export interface Navigator { current(): Route; go(r: Route, o?: { replace?: boolean }): void; back(fallback: string): void; subscribe(cb: () => void): Cancel }
+export const DOCK_WIDTH = { min: 320, max: 640, initial: 380 } as const;
+export const DockFailures = defineFailures({ not_mounted: {}, no_chat: {} });
+export type DockFailure = FailureOf<typeof DockFailures>;
+export interface ChatDock { open(): Result<void, DockFailure>; focusComposer(prefill?: string): Result<void, DockFailure>; attach(h: ComposerHandle): Cancel }
+export declare const shellCopy: CopyNamespace<"shell">;
+// ./react: createShell({ app, ui, navigator, form, slot, storage, events?, navSources?, scroll?, onPageError? }) =>
+//   { AppShell({ chat?, account?, banners? }), useForm, useNav, useLayer, useChatDock, useAside, SettingsPage }
+// ./web: createHistoryNavigator({ codec, mode, home, boot?, win? }), BootResolver, installHistorySync, cancelUaEdgeGestures, bootApp,
+//   sessionScrollMemory(storage: KeyValueStorage): ScrollMemory   // get(key) and set(key, offset), keyed by Page restoreKey
+// ./shortcuts: Shortcut { id; keys; label: MessageRef; when }, defineShortcuts, chordStep, useShortcuts, ShortcutSheet
+// ./testing: navigatorContract, navSourceContract (+ describe…Conformance), LAYER_TRACES, ROUTE_TABLE
+// ./testing/navigator, ./testing/nav-source: the fakes
+```
+- **Depends on**: ui-contracts, copy, device, motion (edge-swipe drag), event-log (`./feed` types), base, result, contract-kit (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer, `./react`).
+- **Injected seams**: AppManifest; `ui: PrimitiveComponents<R>`; Navigator; FormSource and KeyboardSlot; KeyValueStorage for shell prefs; ProductEvents; NavSource[]; ScrollMemory (the ui-contracts seam, restored through Page's `restoreKey`; `./web` `sessionScrollMemory` implements it); BootResolver with an app-supplied readiness promise; `onPageError` (the app passes client-health's `captureError`).
+- **Conformance kit**: `LAYER_TRACES` are checked against layerStep in both modes:
+  - back closes overlay, then sheet, then aside or drawer, before it touches history;
+  - one back never closes two layers;
+  - re-registering a layer does not notify;
+  - dismiss-only back at the root does nothing, and in standalone mode it raises the exit guard.
+
+  `ROUTE_TABLE` checks that parse and format are inverse for every page and pattern, search included. On a fake History, dismiss-only calls only replaceState and pages calls pushState. BootResolver cases: nothing opens before ready or waitMs; an unknown link gives a notice plus home; a transient failure gives retry and keeps the URL. Renderer cases run on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies, vitestApi only):
+  - the dock is one mounted element across a form change, and its draft survives;
+  - useChatDock returns `not_mounted` before Chat attaches;
+  - focus returns to the invoker;
+  - content outside a phone sheet dock is inert.
+
+  ui-guard's app profile scans `./react` clean.
+- **Lineage**:
+  - mobile-code `shell/{AppShell,useLayoutMode,useDrawerEdgeSwipe}.tsx`, `runtime/{history-sync,route-sync,overlay-levels,invalidate-sync}.ts`: keeps forms that cross without remounting, back as dismissal over an overlay registry (#961), the replace-only URL projection, roster-gated deep links, edge strips and the exit guard. history-sync imported store slices, and the edge swipe was 1,067 lines welded to one app. Now there is a manifest codec, an injected readiness gate and a pure layer reducer.
+  - nestfinder `shared/src/define.ts:298-320`, `pages/{registry.tsx,nav-sections.ts,scroll-memory.ts}`, `dock/DockShell.tsx`, `agent-bridge/dock-control.ts`: keeps define-time validation, live domain events with reset, search, back(fallback), agent-published pages, scroll restore, the 320–640 dock and DockControl's not-mounted result. nestfinder's page props carried accountId and nav used a 64rem breakpoint. PageContext is now neutral, and the breakpoint comes from device.
+  - timetracking `chat/ChatDock.tsx`, `home/ArtifactPane.tsx`: keeps one dock element in every form and an artifact pane, which now opens through useAside.
+  - Designed new: rail navigation and install capture before render. bootApp runs app-supplied beforeRender steps.
+- **Not included**: theme, locales and update policy in the manifest (their owners do their own setup); a TanStack adapter (see Decisions); a third form tier and a tab bar; server-side domain plugins; pinned tiles and ⌘K (mobile-code product); a native back handler (built with ui-native's first consumer).
+
+Back behaviour is declared per app. galley uses `pages`. mobile-code uses `dismiss-only`, which keeps its replace-only URLs and roster-gated deep links. galley's chat placement is `{phone: "home", desktop: "dock"}`. galley's pages subscribe to galley's own event prefix, for example its list-changed type.
+
+### installable
+
+- **What it is**: Everything that makes a web app installable and runs in the browser or the service worker. It holds the install-prompt state, one updater with two policies and a pure decision, and `ReloadHolds` as the single owner of "do not reload now". It also holds the service-worker cache strategy and the push and notificationclick branch, push opt-in, the presence reporter and the app badge. It imports the push contract from push's root and the build identity from lifecycle/build.
+- **Public surface**:
+```ts
+import type { Clock, FetchLike, Cancel } from "base"; import type { Result } from "result"; import type { KeyValueStorage, DisplayMode } from "device";
+import type { PushPayload, presenceReportSchema } from "push"; import { BUILD_META_NAME } from "lifecycle/build";
+export const UPDATE_POLICIES = ["prompt", "at-safe-moment"] as const;
+export const UPDATE_TRIGGERS = ["startup", "visible", "focus", "interval", "navigation", "hidden"] as const;
+export function decideUpdate(f: UpdateFacts): "skip" | "wait" | "prompt" | "reload";          // marker === available => skip
+export interface ReloadHolds { hold(reason: string): Cancel; reasons(): readonly string[]; subscribe(cb: () => void): Cancel }
+export function createReloadHolds(isEditingWithContent?: () => boolean): ReloadHolds;
+export const ActivateFailures = defineFailures({ gone: {}, timeout: {}, redundant: {} });
+export type ActivateFailure = FailureOf<typeof ActivateFailures>;
+export interface UpdateSource { readonly current: string; check(): Promise<string | undefined>; activate(target: string): Promise<Result<void, ActivateFailure>> }
+export interface Updater { state(): UpdateState; subscribe(cb: () => void): Cancel; trigger(t: UpdateTrigger): Promise<void>; accept(): Promise<void>; dismiss(): void; onChunkError(): void }
+export function createUpdater(o: { source: UpdateSource; policy: UpdatePolicy; holds: ReloadHolds; clock: Clock; storage: KeyValueStorage | null; minGapMs?: number; reload(): void; logger?: Logger }): Updater;
+export const INSTALL_STATES = ["installed", "available", "ios-guide", "unsupported", "dismissed"] as const;
+export function installState(f: DisplayMode & { deferredPrompt: boolean; dismissed: boolean }): InstallState;
+export const PUSH_STATES = ["unsupported", "needs-install", "unconfigured", "default", "denied", "subscribed", "failed"] as const;
+export const PushApiFailures = defineFailures({ offline: {}, refused: { status: number } });
+export type PushApiFailure = FailureOf<typeof PushApiFailures>;
+export interface PushApi { vapidKey(): Promise<string | undefined>; register(sub: PushSubscriptionJSON, deviceId: string): Promise<Result<void, PushApiFailure>>; unregister(endpoint: string): Promise<void> }
+export function strategyFor(req: { url: URL; method: string; mode: string }, origin: string, plan: CachePlan): "bypass" | "navigate" | "cache-first" | "network-first";
+export function cachesToDelete(existing: readonly string[], build: string, prefix: string): string[];
+export interface WebManifestInput { name: string; shortName: string; startUrl: string; themeColor: string; backgroundColor: string; icons: readonly WebIcon[] }
+export declare const installableCopy: CopyNamespace<"installable">;
+// ./web (browser)
+export function captureInstallPrompt(o: { win?: Window; storage: KeyValueStorage | null }): InstallPromptHandle;   // a beforeRender step
+export function workerUpdateSource(o: { scriptUrl: string; activateTimeoutMs?: number; clock: Clock }): UpdateSource; // reads <meta name=BUILD_META_NAME>
+export function versionPollSource(o: { url: string; fetch: FetchLike }): UpdateSource;
+export function armUpdateTriggers(u: Updater, o: { win?: Window; clock: Clock; intervalMs: number }): Cancel;  // interval via base.every
+export function createPush(o: { api: PushApi; storage: KeyValueStorage | null; win?: Window }): PushController;  // calls PushManager directly; enable() only from a click
+export function createPresenceReporter(o: { post(r: z.infer<typeof presenceReportSchema>): Promise<void>; clock: Clock; beatMs?: number; win?: Window }): Cancel; // 20 s beat, keepalive on pagehide
+export function onNotificationNavigate(go: (path: string, action?: string, data?: PushPayload["data"]) => void): Cancel;
+export const BadgeFailures = defineFailures({ unsupported: {} });
+export type BadgeFailure = FailureOf<typeof BadgeFailures>;
+export function setBadge(count: number): Promise<Result<void, BadgeFailure>>;
+// ./worker: installWorker({ cachePrefix, plan, fallback: PushPayload, actionIds }) — strategy, build identity, SKIP_WAITING,
+//   push => parse with push's pushPayloadSchema(actionIds), same-origin url only, showNotification with push's actions `{ action, title }[]` (renotify);
+//   notificationclick => prefer the visible window and post {path, action, data}, else openWindow
+// ./vite (node): installablePlugin({ manifest, plan })   ./react: useUpdate, useInstall, usePush, useReloadHold(holds, active, reason)
+// ./testing: updateSourceContract, pushApiContract (+ describe…Conformance), UPDATE_TABLE, STRATEGY_TABLE
+// ./testing/update-source, ./testing/push-api: the fakes; ./testing/worker-container: a fake ServiceWorkerContainer
+```
+- **Depends on**: base, result, log, copy, device, push (root only), lifecycle (`./build` only), contract-kit (`./testing` only), zod (peer), vite (peer, `./vite`), react (peer, `./react`).
+- **Injected seams**: UpdateSource; ReloadHolds; PushApi (the app's subscription routes); the presence post; KeyValueStorage, prefixed by the app; CachePlan; the app's closed notification action ids; Clock.
+- **Conformance kit**: `UPDATE_TABLE` covers decideUpdate for every combination of policy, hold, safe moment and marker. On the fake worker container:
+  - a same-content worker retires silently;
+  - a worker replaced in another tab is re-identified;
+  - a reload happens only once the target controls the page;
+  - activation times out at 15 s;
+  - a redundant worker fails with `redundant`;
+  - a chunk error reloads once per build.
+
+  `STRATEGY_TABLE` covers strategyFor. Push fuzzing: a cross-origin url falls back, an unknown action id is dropped, an unreadable payload shows the fallback, and a click posts action and data to the visible window. The presence reporter beats only while visible and sends keepalive on pagehide. There is an install-state table.
+- **Lineage**:
+  - mobile-code `runtime/{pwa,pwa-store,useInstallPrompt,push,push-bridge,presence,app-badge}.ts`, `shell/{InstallPrompt,UpdateBanner}.tsx`, `public/push-sw.js`: keeps prompting only for a real waiting worker, same-content retirement, reloading only after control, checks on resume, the iOS guide, renotify, actions, the visible-window click, presence and the badge. The install event was captured inside a hook, keys were `mc-*`, and the banner wrote a CSS variable. Capture is now a beforeRender step on the device storage seam.
+  - Designed new: the update decision is pure, with a once-per-target marker, safe moments, a generic hold registry that includes "editing with content", chunk-error recovery and a 20 s presence beat.
+- **Not included**: the push payload schema, subscription parsing, VAPID, sending, digest and the presence store (push owns them); display mode (device); offline data sync (no repository caches API data in the worker); Workbox (the strategy table is small and testable).
+
+One updater serves every app with a per-app policy. galley uses `at-safe-moment`, with chat-ui holding during a turn or while a draft exists. mobile-code uses `prompt`.
+
+### chat-ui
+
+- **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
+- **Public surface**:
+```ts
+import type { PrimitiveComponents, UiRegistry, SpeakerOf, RowKindSpec, RowAction } from "ui-contracts"; import type { FrameScheduler } from "motion";
+import type { KeyboardSlot } from "device"; import type { ReloadHolds } from "installable"; import type { MessageRef } from "copy";
+import type { Author, ChatStore, ChatState, ChatRow, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
+export interface ContentModules { Markdown: ComponentType<{ text: string; streaming: boolean }>; Code: ComponentType<{ language: string; text: string }> }
+export interface ChatRegistryFragment { rowKinds: { thread: RowKindSpec<"rename" | "remove"> }; actions: { rename: RowAction<string>; remove: RowAction<string> } }
+export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R>) => ReactNode;
+export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R>; content: ContentModules; scheduler: FrameScheduler;
+  speakerFor(a: Author): SpeakerOf<R>; holds?: ReloadHolds; products?: Record<string, ProductRenderer<R>>;
+  toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>; chainCollapse: { afterSteps: number }; onUnauthenticated?(): void }
+export interface ComposerOptions { placeholder: MessageRef; images: boolean; slot?: KeyboardSlot }   // Return table owned by ui-contracts' Composer
+export interface ChatUi<R extends UiRegistry> {
+  Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
+  Transcript(p: { store: ChatStore; onReachStart?(): void }): JSX.Element;           // VirtualList host "self", anchor end
+  Composer(p: { store: ChatStore } & ComposerOptions): JSX.Element;                  // hidden in read-only mode
+  RequestCard(p: { row: Extract<ChatRow, { kind: "request" }>; store: ChatStore }): JSX.Element; // via session => respond; via ask => answerAsk
+  ToolChain(p: { row: Extract<ChatRow, { kind: "chain" }> }): JSX.Element;
+  ConnectionNotice(p: { state: ChatState }): JSX.Element | null;
+  ThreadList(p: { source: ThreadSource; selected?: string; onSelect(key: string): void }): JSX.Element;
+  useChat(store: ChatStore): ChatState; useSmoothText(text: string, streaming: boolean): string;
+}
+export function createChatUi<R extends UiRegistry & ChatRegistryFragment>(o: ChatUiOptions<R>): ChatUi<R>;
+// ./testing (import type { RendererHarness } from "ui-contracts/testing/harness"):
+//   chatUiContract(o: { registry; content }): Contract<RendererHarness<R>>
+//   describeChatUiConformance(make: () => RendererHarness<R>, api: VitestApi, o: { registry; content })
+```
+- **Depends on**: chat-state, ask (`./form`), ui-contracts (root; `./testing/harness` types in `./testing`), motion (FrameScheduler type), copy (`./react`), device (KeyboardSlot type), installable (ReloadHolds type, `./react` useReloadHold), agent-contract (types), contract-kit (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer). There is no runtime dependency on ui-conformance.
+- **Injected seams**: `ui`; ContentModules from the renderer's markdown subpath; `speakerFor`, the one author-to-speaker map; FrameScheduler; ReloadHolds; product renderers and tool-body overrides; KeyboardSlot; ThreadSource; `onUnauthenticated`.
+- **Conformance kit**: `chatUiContract` runs in chat-ui's own tests on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies), vitestApi only. Transcript: the view starts at the bottom and stays pinned while text streams, reading earlier stops the pin, a prepend causes 0 px drift, and a second tool does not remount the chain. Cards:
+  - only offered buttons appear;
+  - deny-with-feedback collects text;
+  - answer and allowOther work through `ask/form`;
+  - a `rejected` respond keeps the card open and shows the refusal;
+  - expired and answered states read correctly after a reload;
+  - an `ask.posted` request card submits through answerAsk;
+  - a request card and a proposal for one requestKey show only the proposal row.
+
+  Chains show "Needs your input" while waiting, and subagent bodies unfold. Composer: Return inserts a paragraph, Cmd/Ctrl+Return sends, stop interrupts, the draft is restored, a failed send offers retry, and attachComposer's focus(prefill) works. A hold is registered while busy or while the draft has content. LiveRegion announces one message per turn end, per arriving card and per connection change, and none per delta. Smooth text snaps under reduced motion. A type test checks that a registry without the fragment fails to compile. The package passes ui-guard's strict app profile, and the accessibility tree is equal across theme fixtures.
+- **Lineage**:
+  - mobile-code `chat/{thread/Thread.tsx,thread/useInitialBottom.ts,useRepinOnScrollerResize.ts,useGestureDeferredPrepend.ts,markdown/useSmoothText.ts,cards/*,rows/ToolLine.tsx}`, docs/research/28: keeps transcript anchoring (#586), which now sits behind VirtualList, smooth reveal, the card pager, plan feedback and the Return table. The original was about 77k lines with store imports and hand-written CSS. It is now composed from primitives.
+  - nestfinder `dock/{Transcript,ToolRow,ApprovalCard,UiRequestCard,Composer,SessionList,MarkdownText}.tsx`: keeps the small surface and past-session loading, which is now a read-only store. Its cards called the API directly.
+  - timetracking `chat/*`, `home/{QuestionCard,ThreadList,ProposalCard}.tsx`: keeps inline rename and two-tap delete. ProposalCard becomes a product renderer, and Tailwind and lucide-react are dropped.
+- **Not included**: a custom keyboard, a CodeMirror composer, and slash and mention menus (product features, not shared); a scroll-host prop (Chat owns its scroller); Mermaid (a lazy markdown plugin if needed); pull-to-refresh; any styling.
+
+The app routes proposal-card answers to approval-gate's `approve` or `reject`. A direct respond to a gate-owned request comes back as `rejected`.
+
+### agent-view
+
+- **What it is**: Lets the agent act on what the person sees. Pages register views, each with a state snapshot, typed actions and element anchors. On the server, the client tools are InprocTools whose `run()` writes a `ui.request` event into the session's log through event-log's sink and waits for an answer. In the browser, one tab claims each request and runs it against its registered views, one at a time, and it re-claims after a reload. agent-view owns the reserved `ui.` prefix.
+- **Public surface**:
+```ts
+import type { z } from "zod"; import type { Clock, IdSource, Json, Cancel } from "base"; import type { Result } from "result";
+import type { InprocTool, ToolRef } from "agent-contract"; import type { LogRow } from "event-log/feed"; import type { EventTypeRegistry, Sink } from "event-log";
+import type { AnchorRef, Highlighter } from "ui-contracts";
+export declare const uiEventTypes: EventTypeRegistry;
+  // defineEventTypes({ prefix: "ui.", version: 1, types: { "ui.request": …, "ui.claimed": …, "ui.answered": …, "ui.expired": … } })
+export type UiEventBody =
+  | { type: "ui.request"; id: string; tabId?: string; tool: string; input: Json } | { type: "ui.claimed"; id: string; tabId: string }
+  | { type: "ui.answered"; id: string; ok: boolean } | { type: "ui.expired"; id: string };
+export const ViewFailures = defineFailures({ unknown_view: {}, unknown_action: {}, invalid_input: {}, action_failed: {} });
+export type ViewFailure = FailureOf<typeof ViewFailures>;
+export type UiAnswer = Result<Json, ViewFailure>;
+export function defineAction<S extends z.ZodType>(o: { name: string; description: string; input: S; outward?: boolean; run(i: z.infer<S>): Promise<Json> | Json }): ViewAction;
+export interface ViewDef { id: string; state(): Json; actions: readonly ViewAction[]; elements?: Record<string, AnchorRef> }
+export interface ViewRegistry { register(v: ViewDef): Cancel; snapshot(route: string): UiSnapshot; target(view: string, element: string): AnchorRef | undefined; run(view: string, action: string, input: Json): Promise<UiAnswer> }
+export function createViewRegistry(): ViewRegistry;
+export const CLIENT_TOOL_NAMES = ["describe_view", "run_view_action", "highlight", "navigate"] as const;
+export declare const CLIENT_TOOLS: readonly ToolRef[];                                       // family "other"
+export const ClaimFailures = defineFailures({ unknown: {}, taken: {}, wrong_tab: {} });
+export type ClaimFailure = FailureOf<typeof ClaimFailures>;
+export interface ClaimTransport { claim(id: string, tabId: string): Promise<Result<void, ClaimFailure>>; answer(id: string, tabId: string, a: UiAnswer): Promise<Result<void, ClaimFailure>> }
+export function createClaimer(o: { subscribe(cb: (r: LogRow) => void): Cancel; pending(): Promise<readonly UiEventBody[]>; tabId: string; registry: ViewRegistry;
+  highlighter: Highlighter; navigate(path: string): void; transport: ClaimTransport; route(): string }): { dispose(): void };
+// ./server
+export interface UiRequestBroker { tools(): InprocTool[];   // key and tabId read from the turn context set by agent-sessions' turnFor
+  claim(id: string, tabId: string): Result<void, ClaimFailure>; answer(id: string, tabId: string, a: UiAnswer): Result<void, ClaimFailure>; pending(key: string): readonly UiEventBody[] }
+export function createUiRequestBroker(o: { sinkFor(key: string): Sink<UiEventBody>; clock: Clock; ids: IdSource; timeoutMs: number; logger?: Logger }): UiRequestBroker;
+// ./react: AgentViewProvider({ registry }), useAgentView(def)
+// ./testing: claimTransportContract, describeClaimTransportConformance(make, api), CLAIM_TRACES   ./testing/claim-transport: the fake
+```
+- **Depends on**: agent-contract, ui-contracts (AnchorRef and Highlighter types; `./testing/highlighter` in tests), event-log (root `defineEventTypes`, `EventTypeRegistry` and `Sink` types, `./feed` types), base, result, log (Logger type), contract-kit (`./testing` only), zod (peer), react (peer, `./react`).
+- **Injected seams**: `sinkFor(key)` (event-log `createSink(log, key)`, mapping key to scope 1:1); ClaimTransport (the app's claim and answer routes); Highlighter (ui-contracts seam; ui-web's useAnchorActions implements it); `navigate` (app-shell's Navigator); `tabId` (device/web), carried in DispatchRequest into the turn context.
+- **Conformance kit**: `CLAIM_TRACES` run on base's fake clock with `ui-contracts/testing/highlighter` `recordingHighlighter`:
+  - with two tabs, only the originating tab claims;
+  - a reload re-claims an open request;
+  - two requests run in arrival order;
+  - an outward action answers before it navigates;
+  - a wrong-tab answer is refused;
+  - a timeout writes `ui.expired` and the tool returns an error;
+  - an interrupt aborts the wait.
+
+  The registry validates action input against its schema. A fold golden checks that `ui.*` never becomes a chat row. `composeVersionOf` with the agent registry and `uiEventTypes` does not throw.
+- **Lineage**:
+  - nestfinder `agent-bridge/{registry.ts,ui-handler.ts,useAgentView.ts,route-coverage.test.ts}`: keeps view registration with state, typed actions, element names, outward marking, highlight and scroll_to. The view host lived in the product SDK, the highlight was a product CSS attribute, and the request arms sat in the agent wire union.
+- **Not included**: a new agent-contract request kind (a client tool asks a tab, not a person); walkthrough tours and view pinning (product features built as actions); server-side page data (the agent uses its own server tools).
+
+On backends where in-process tools fail the `mcp_message` probe, the broker's tools are served through mcp-kit `serveInprocTools` over local HTTP.
+
+### client-health
+
+- **What it is**: Privacy-first client error and liveness reporting. It captures errors as reduced stacks with no messages, keeps a breadcrumb ring over built-in platform names plus a closed vocabulary the project declares, and detects stalls, render stalls and unclean exits. It runs invariants with repair and delivers through a queued reporter. The report schema is generated from the project's spec, so the client and the app's own ingest enforce the same allow-list.
+- **Public surface**:
+```ts
+import type { z } from "zod"; import type { Clock, FetchLike, BackoffPolicy } from "base"; import type { Result } from "result";
+import type { Form, PrimitiveComponents, UiRegistry } from "ui-contracts"; import type { KeyValueStorage } from "device";
+export const REPORT_KINDS = ["error", "stall", "unclean_exit", "invariant", "user"] as const;
+export const ERROR_SOURCES = ["window-error", "unhandled-rejection", "render-uncaught", "render-caught"] as const;
+export const PLATFORM_BREADCRUMBS = ["boot", "route", "error", "visibility", "online", "pageshow"] as const;
+export const LIMITS = { breadcrumbs: 200, frames: 12, detailKeys: 12, note: 2000, reportBytes: 40_960 } as const;
+export type HealthValue = number | boolean | string;                   // strings match /^[A-Za-z0-9_.:-]{0,32}$/
+export interface Device { ua: string; viewportW: number; viewportH: number; dpr: number; standalone: boolean; form: Form; reducedMotion: boolean }
+export interface HealthSpec<B extends string> { breadcrumbs: readonly B[]; invariants: readonly Invariant[]; codes?: readonly string[]; knownMessages?: readonly [RegExp, string][] }
+export function defineHealth<const B extends string>(s: HealthSpec<B>): HealthSpec<B | PlatformBreadcrumb>;
+export function reportSchema<B extends string>(spec: HealthSpec<B>): z.ZodType<ClientReport<B>>;  // strict; breadcrumb names z.enum(spec)
+export interface HealthEnv { storage: KeyValueStorage | null; send(r: ClientReport): Promise<number>; clock: Clock; build(): string | null; device(): Device; backoff: BackoffPolicy }
+export interface ClientHealth<B extends string> { breadcrumb(name: B, data?: Record<string, unknown>): void;
+  report(i: { kind: "user" | "invariant"; code: string; detail?: Record<string, unknown>; note?: string }): Promise<"sent" | "queued" | "skipped">;
+  captureError(source: ErrorSource, error: unknown): void; rootErrorOptions(): { onUncaughtError(e: unknown): void; onCaughtError(e: unknown): void };
+  runInvariants(): Promise<readonly { code: string; result: "healthy" | "repaired" | "broken" }[]>; recent(): readonly RecentReport[]; flush(o?: { force?: boolean }): Promise<void> }
+export function createClientHealth<B extends string>(spec: HealthSpec<B>, env: HealthEnv): ClientHealth<B>;
+export function reduceStack(stack: unknown, maxFrames?: number): string[];      // function@basename:line only
+export declare const healthCopy: CopyNamespace<"health">;
+// ./web: installHealth(h, { win?, beatMs?, stallMs?, staleRunMs? }), browserEnv({ storage, endpoint, fetch: FetchLike, clock, form() })  // build id from lifecycle/build BUILD_META_NAME
+// ./server: ReportStore { record(r, receivedAt, account?); list({ since?, limit }) }, ReportRow,
+//   ReportFailures = defineFailures({ invalid: {} }), ReportFailure = FailureOf<typeof ReportFailures>,
+//   createReportParser(spec): (body: unknown) => Result<ClientReport, ReportFailure>   // the route answers toErrorBody, 400
+// ./react: createDiagnostics({ ui, health }) => { DiagnosticsSection }
+// ./testing: reportStoreContract, describeReportStoreConformance(make, api), STACK_FIXTURES   ./testing/env, ./testing/report-store: fakes
+```
+- **Depends on**: base, result, device, ui-contracts, copy, lifecycle (`./build` only; `./web` reads `BUILD_META_NAME`), contract-kit (`./testing` only), ui-guard (dev), zod (peer), react (peer, `./react`).
+- **Injected seams**: HealthEnv (storage, send, clock, build id, device facts, backoff policy); HealthSpec, shared by client and server; ReportStore (the app's Postgres implementation through pg-kit).
+- **Conformance kit**: Sanitising fixtures: a message line shaped like a frame is rejected, and only tokens survive. reportSchema rejects:
+  - an undeclared breadcrumb;
+  - more than 200 breadcrumbs;
+  - a detail with more than 12 keys;
+  - an over-long note, or a note on any kind other than user;
+  - an unknown device field.
+
+  Delivery: 2xx dequeues, 400 and 503 drop, and 401, 429, 5xx and network errors are kept with a 30 s to 30 min backoff. The queue cap is 20, keeping the newest, and each signature is sent at most once per hour. On the fake clock:
+  - a 3 s gap while visible is a stall, and a sleep gap is not;
+  - a late probe frame gives one render stall per episode;
+  - a stale beat from another run gives unclean_exit;
+  - two live tabs never clobber each other;
+  - platform breadcrumbs are recorded from fake window events.
+
+  `reportStoreContract` checks the upsert-by-signature count. The diagnostics view passes ui-guard's strict app profile.
+- **Lineage**:
+  - mobile-code `runtime/health/{errors,reporter,ring,run,sanitize,invariants,install,breadcrumbs}.ts`, `shared/src/client-health.ts:41-116`, `account/DiagnosticsSection.tsx`: keeps everything: no stored message, the signature as name plus top frame, the schema allow-list, the device object and limits, the stall monitor, invariants with repair, delivery by status, and "report a problem". The vocabulary was a product enum with `mc.*` keys, and the reporter imported authRequest and the PWA store. The schema is now generated from the spec, and every dependency is injected.
+  - timetracking and nestfinder `ErrorBoundary.tsx`: page errors were contained but never reported. app-shell's `onPageError` now receives `captureError("render-caught")`.
+- **Not included**: Sentry or GlitchTip SDKs (they capture messages and URLs by default; reports go to the app's own ingest); symbolication, replay and tracing; widening the device object without review (each field is a privacy decision).
+
+## Vocabulary shared with other domains
+
+**Defined here for others:**
+- copy: `MessageRef`, `Label`, `Formatter`, `createFormatter`, `CopyNamespace`, `TranslationPack`, `LocaleStore`, `RichSegment`, and the Formatter kit (`formatterContract`, `./testing/formatter` `fixedFormatter`). ui-contracts imports `Label`, `MessageRef` and `Formatter` as types for `StateEntry.word`, `SpeakerSpec.label` and the Message and Row title props. ui-web's default Formatter is `createFormatter`.
+- device: `KeyValueStorage`, `prefixed`, `storedItem`, `FORM_BREAKPOINT_PX`, `formForWidth`, `FormSource`, `KeyboardSlot`, `DisplayMode`, `tabId`. ui-web, ui-native and client-health use them.
+- chat-state: `ChatRow`, `Author`, `ToolView`, `ProductFold`, `askProductFold`, `ChatTransport`, `TransportFailures`, `TransportFailure`, `TransportResult`, `httpTransport`, `ThreadSource`, `DraftStore`.
+- app-shell: `AppManifest`, `Navigator`, `RouteCodec`, `ProductEvents`, `PageContext`, `ChatDock`, `LAYER_KINDS`, `layerStep`.
+- installable: `ReloadHolds` (the single owner), `UpdateSource`, `UPDATE_POLICIES`, `PushApi`.
+- agent-view: the reserved prefix `ui.` and its registry `uiEventTypes`, `UiEventBody`, `CLIENT_TOOLS`, `UiRequestBroker`.
+- client-health: `HealthSpec`, `reportSchema`, `createReportParser`, `ReportStore`.
+- Persisted strings: device-local keys are `${prefix}.*` through `prefixed()`. Page ids and route patterns persist in URLs. `ui.*` types are stored with `v` from `uiEventTypes`. Notification action ids are declared per app.
+
+**Imported from other domains:**
+- base: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
+- agent-contract: `AgentEventBody`, `AgentCommand`, `AgentRequest`, `AnswerDecision`, `Decision`, `DecidedBy`, `Question`, `Part`, `Settings`, `Settled`, `ToolCall`, `ToolRef`, `InprocTool`, `checkDecision`; from `./transcript`, `Transcript` (with `offers`), `TranscriptItem`, `LoggedEvent = LogRow<AgentEventBody>` and `applyEvents`; from `./wire`, `DispatchRequest`; from `./testing/backend`, `createScriptedBackend`.
+- agent-sessions: `./http` `createDispatchHandler`, which is the server end of `httpTransport`. createDispatchHandler maps 400, 401, 403 and 409 to ErrorBody (DispatchAuthFailures) and passes `tabId` into `turnFor`. Its `ownsRequest` option yields `rejected`.
+- ask: `./form` (`FormState`, `choose`, `setOther`, `toDecision`, `fromDecision`, `clampPage`, `OTHER`); `./suspend` (`openAsks`, `answerSend`, `askCloser`); `askRequest`. chat-ui submits asks through `ChatStore.answerAsk`, and the app passes `askCloser` in agent-sessions' taps.
+- approval-gate: `ProposalView.requestKey`. The app's proposal ProductFold uses it for `standsInFor`.
+- event-log: `./feed` `LogRow`, `LogFeed`; root `defineEventTypes`, `EventTypeRegistry`, `Sink`, `composeVersionOf`, `createSink`; `./testing/log-feed` `memoryLogFeed`. log-stream: `./client` `createLogFeed`, which builds the instance the app injects.
+- ui-contracts: `PrimitiveComponents`, `UiRegistry`, `SpeakerOf`, `IconOf`, `RowKindSpec`, `RowAction`, `Form`, `ViewportSource`, `AnchorRef`, `ScrollMemory`, `Highlighter`, the highlight state, Page `restoreKey`, and the Composer Return table; `./testing/harness` `RendererHarness`; the fakes `./testing/viewport` and `./testing/highlighter` `recordingHighlighter`. motion: `FrameScheduler`. ui-web: the markdown content modules and `./testing/harness` `webHarness` (dev). ui-conformance (dev): `createHarnessFakes`.
+- push (root): `PushPayload` (actions are `{ action, title }[]`), `pushPayloadSchema`, `presenceReportSchema`. lifecycle: `./build` `BUILD_META_NAME`. theme: the manifest's theme and background colours, read from the resolved theme in the app's Vite config.
+
+## Measurements before choices are final
+
+- **S1 Streaming over the real path.** Run galley on k3s behind its ingress, in an installed PWA on an iPhone. Log the arrival times of append-shaped `item_delta` rows against server emit times. Then check the 250 ms drain at 120 Hz with a 2,000-row transcript against ui-conformance's 0 px drift rule. If the ingress buffers or compresses, the ingress configuration changes, not the delta model.
+- **S2 Keyboard and composer** in the chat home and the phone dock sheet, in a tab and standalone. Measure lift lag in frames, the post-dismiss stuck inset (WebKit #265578) and flashes on slot handover. A failure changes device's KeyboardSlot traces.
+- **S3 Back, edge gestures and URLs** in both history modes. Check that the edge swipe never triggers browser back, that one back closes one layer, that dismiss-only never grows history length, that a cold deep link waits for readiness, and that Android hardware back works once. A failure changes `layerStep` or `installHistorySync`.
+- **S4 Update flow.** Measure the time from deploy to detection on resume. Check that nothing reloads during a turn or with a draft, that chunk-error recovery works, and that a stale cache causes no reload loop.
+- **S5 Install, push and presence on iOS 26.x.** Check the Add-to-Home-Screen guide against the current share sheet, subscription in standalone, send-to-banner latency, an action reaching the visible window, the badge, and foreground suppression. A changed share sheet changes `installableCopy` and the `ios-guide` state.
+- **S6 Client health.** Run galley for a week on test phones and count stall and unclean_exit reports against known incidents to tune `stallMs` and `staleRunMs`.
+- **S7 Dock across the breakpoint.** Resize across 768 px while a turn streams, and confirm the stream and draft survive with no remount.
+- **S8 Client tools.** With two tabs and a phone on one account, ask the agent to highlight a list item. Measure the time from tool call to highlight, confirm that only the originating tab acts, and reload mid-request to confirm re-claim.
+
+## Decisions
+
+- **Router.** app-shell uses keel's own navigator (codec, dynamic routes, dismiss-only projection, boot gate). An app on TanStack Router can keep it until it adopts app-shell.
+- **Rendering.** chat-ui targets ui-web first and ui-native later. Nothing in this domain changes shape between them, because every surface renders through `PrimitiveComponents<R>`.
+- **Locales.** keel's own namespaces (`chat`, `shell`, `installable`, `health`, `agent-view`) ship English and German.
+
+## Open decisions
+
+- **Which languages does galley need?** Each extra language is one translation pack per namespace.

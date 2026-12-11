@@ -1,0 +1,17 @@
+# dependencies & builds
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets & local overrides
+.env
+.env*
+!.env.example
+*.local
+
+# tooling scratch
+.claude/tmp/
+.claude/worktrees/
+playwright-report/
+test-results/

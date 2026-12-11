@@ -1,0 +1,584 @@
+# Application server kit
+
+This domain provides what a small private web app needs on the server: one Logger seam with keel's only redaction, an environment contract with secret files, request guards, health and shutdown, Web Push, mail, and accounts with one session model, passkeys and device pairing. Each package has a platform-neutral core on `Request` and `Headers`, and thin adapters for Hono, node:http, Node, Postgres and SQLite. Libraries do the protocol and crypto work: @simplewebauthn, web-push, nodemailer, pino, zod 4 and node:crypto. keel writes only small code that is mostly policy. Every credential is a random opaque token stored as its sha256. Expected failures return `Result` from result. Time, randomness and fetch come from base. Every seam ships a contract-kit contract.
+
+## Packages
+
+| package | layer | wave | purpose |
+|---|---|---|---|
+| log | foundation | 2 | The one Logger seam, `./redact` (the only redaction in keel), and a `./pino` adapter with request and job context. |
+| env | core | 3 | An app's environment contract as zod schemas: Secret, RuntimeMode, loading that reports every problem at once (`./node`), SecretManifest and the keel-env bin. |
+| http-guard | core | 4 | Request guards on Request and Headers: trusted-proxy client address, rate limiter, origin checks, embed policy and ErrorBody mapping, with `./hono` and `./node`. |
+| lifecycle | core | 4 | Health and readiness contract, drain and shutdown phases, PeriodicTask over base.every, `./build` BuildInfo, and a `./node` server binding. |
+| push | adapter | 4 | The Web Push contract (neutral PushPayload, parseSubscription, presence-report schema), a `./server` sender with VAPID, and a `./durable` queue. |
+| auth | adapter | 5 | Accounts and one session model on Request and Headers: argon2id through an injected AuthCrypto with nodeAuthCrypto at `./node`, hashed tokens and capabilities, with `./hono`, `./pg` and `./stores/sqlite` adapters. |
+| auth-passkey | adapter | 6 | WebAuthn passkey enrolment and discoverable login on @simplewebauthn, with bounded challenge stores; server binding at `./server`, browser ceremony at `./browser`. |
+| auth-pairing | adapter | 8 | Pairs a headless device or CLI with an account by code comparison. Stores only hashed codes and caps attempts; daemon-side hashing at `./device` (node). |
+| mail | adapter | 8 | A mail sender port with accepted, failed or uncertain outcomes, over file outbox and SMTP transports. |
+
+All packages follow these rules:
+- Closed sets are `as const` arrays with derived unions.
+- No module-level mutable state.
+- `logger?: Logger` everywhere, defaulting to `noopLogger`.
+- Nothing outside a `./node` entry or a system implementation reads `process.env`, `Date.now`, `Math.random` or the global `fetch`.
+- A safety property is carried by a type that only an arming function can produce.
+- Boot fails loudly on misconfiguration and names every problem.
+- Brand-free: env prefixes, cookie names, token prefixes, rpName, roles, audiences and copy are passed in by the app.
+- Each package declares `keel.layer` and a per-subpath `keel.platforms`.
+
+### log
+
+- **What it is**: The single logging seam in keel. The neutral root defines `Logger`, which every package accepts as `logger?: Logger`. `./redact` is the only place in keel where redaction is defined. drive, agent-claude-wire, browser and this package's pino adapter call it and define no patterns of their own. `./pino` writes one JSON line per event, with service and commit on every line, and keeps request and job context in AsyncLocalStorage.
+- **Public surface**:
+```ts
+// . (neutral)
+export const LEVELS = ["debug", "info", "warn", "error"] as const;
+export type Level = (typeof LEVELS)[number];
+export type Fields = Record<string, unknown>;
+export interface Logger {
+  debug(event: string, fields?: Fields): void; info(event: string, fields?: Fields): void;
+  warn(event: string, fields?: Fields): void;  error(event: string, fields?: Fields): void; // errors under fields.err
+  child(fields: Fields): Logger;
+}
+export const noopLogger: Logger;
+/** Binds fields to every line logged inside fn, sync or async. Implemented by ./pino. */
+export type RunWithContext = <T>(fields: Fields, fn: () => T) => T;
+
+// ./redact (neutral): the only redaction in keel
+export const REDACTED = "[redacted]";
+export const CREDENTIAL_SHAPES: readonly { name: string; pattern: RegExp }[]; // Bearer, JWT, gh*_ tokens, provider keys, secret-named name=value
+export interface Redactor { text(s: string): string; value(v: unknown): unknown }
+/** Exact values first (longest first), then credential shapes; redaction runs before truncation. */
+export function createRedactor(o?: { exact?: () => readonly string[]; keys?: RegExp }): Redactor;
+export function redactUrl(url: string): string;   // host and path only: no userinfo, query or fragment
+export function redactHeaders(h: Headers | Record<string, string>): Record<string, string>; // Cookie, Set-Cookie, Authorization, Proxy-Authorization, token-like
+export function serializeError(err: unknown, r?: Redactor): { type: string; message: string; code?: string; stack?: string };
+
+// ./pino (node)
+export function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
+  destination?: { write(line: string): void } }): Logger;
+export const withLogContext: RunWithContext;      // AsyncLocalStorage request and job context
+export function logContext(): Readonly<Fields>;
+
+// ./testing/logger: the only Logger fake in keel
+export function memoryLogger(): Logger & { lines: ReadonlyArray<{ level: Level; event: string } & Fields> };
+// ./testing: loggerContract, describeLoggerConformance(make, api)
+```
+- **Depends on**: pino (peer, `./pino` only); contract-kit (`./testing` only).
+- **Injected seams**: the line destination; the exact-value source (normally env's `Loaded.secretValues`).
+- **Conformance kit**: `loggerContract` checks that child bindings merge without mutating the parent, that fields pass through unchanged, and that a pino logger built with a Redactor never emits an exact secret. `./redact` has table tests for each shape, longest-first replacement, redaction before truncation, URL reduction and header names. A context test checks that fields survive an await.
+- **Lineage**:
+  - nestfinder `packages/sdk/src/redact.ts`: keeps exact-value plus shape redaction, longest first, before truncation. It was used only for the agent event log; now it covers every line and every package.
+  - mobile-code (`console.warn('[server] ...')` in `server/src`): keeps startup lines that name where a setting came from. The logs were unstructured.
+- **Not included**: a `fatal` level (`error` plus a process exit is the caller's choice); OpenTelemetry (no repository runs it; add it with `--import` when needed); log shipping (the cluster collects stdout).
+
+### env
+
+- **What it is**: An app declares its environment once, as zod schemas plus metadata. It loads that declaration from env vars and secret files, and gets every problem reported at once. The same declaration generates `.env.example` and a neutral `SecretManifest`. Any secret variable also accepts `NAME_FILE`, and setting both `NAME` and `NAME_FILE` is an error. Packages that read env (mail, push, auth) export prefix-taking fragments that the app merges into its own contract.
+- **Public surface**:
+```ts
+// . (neutral)
+export const RUNTIME_MODES = ["development", "test", "production"] as const;
+export type RuntimeMode = (typeof RUNTIME_MODES)[number];
+export class Secret<T = string> { constructor(v: T); reveal(): T; toString(): "[secret]"; toJSON(): "[secret]" } // inspect.custom too
+export interface VarMeta<T> { description: string; example?: string; default?: T; secret?: boolean; requiredIn?: readonly RuntimeMode[] }
+export function envVar<T>(schema: z.ZodType<T>, meta: VarMeta<T>): VarSpec<T>;
+/** All-or-none group, optionally behind a switch var; a stray member while off is a problem. */
+export function envGroup<S extends VarRecord>(g: { group: string; switch?: string; vars: S }): VarGroup<S>;
+/** Exactly one (at most one when required is false) of several groups. */
+export function envOneOf<G extends GroupRecord>(o: { name: string; groups: G; required: boolean }): OneOf<G>;
+export type InferEnv<S extends EnvShape> = /* Secret<T> for secrets; T | undefined for off groups; { which, values } for oneOf */;
+
+export const EnvProblems = defineFailures({ missing, invalid, value_and_file, file_unreadable, file_empty, partial_group,
+  stray_while_off, conflicting_groups, none_of_required, unknown_prefixed });  // each carries { name }
+export type EnvProblem = FailureOf<typeof EnvProblems>;
+export const EnvFailures = defineFailures({ env_invalid /* problems: EnvProblem[] */ });
+export type EnvFailure = FailureOf<typeof EnvFailures>;
+export interface EnvSource { env: Readonly<Record<string, string | undefined>>; readFile(path: string): Result<string, ReadFailure> }
+export interface Loaded<S extends EnvShape> { values: InferEnv<S>; mode: RuntimeMode; secretValues(): readonly string[] }
+export interface EnvContract<S extends EnvShape> {
+  readonly prefix: string;
+  load(source: EnvSource): Result<Loaded<S>, EnvFailure>;
+  example(): string;                 // .env.example text, never a real-looking secret
+  manifest(): SecretManifest;
+  merge<T extends EnvShape>(other: EnvContract<T>): EnvContract<S & T>;
+}
+export function defineEnv<const S extends EnvShape>(o: { prefix: string; vars: S; modeVar?: string }): EnvContract<S>;
+export interface SecretManifest { version: 1; entries: { name: string; fileVar: string; description: string; requiredIn: RuntimeMode[] }[] }
+export const secretManifestSchema: z.ZodType<SecretManifest>;
+
+// ./node
+export function processEnvSource(): EnvSource;
+export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?: EnvSource; logger?: Logger }): Loaded<S>; // all problems, exit 1
+// bin keel-env example|manifest|check <module-exporting-contract>   (manifest prints SecretManifest JSON)
+// ./testing/env-source  fakeEnvSource(env, files?)
+// ./testing  envContractContract, describeEnvContractConformance(make, api)
+```
+- **Depends on**: base, result, log, contract-kit (`./testing` only); zod (peer).
+- **Injected seams**: `EnvSource`. The app supplies the prefix and every variable name.
+- **Conformance kit**: `envContractContract` runs against any app's contract. It checks that every secret var appears in the manifest and never with a real-looking value in `example()`. It checks that oneOf reports `conflicting_groups` and `none_of_required` with the member names, and that a Secret never survives `JSON.stringify`, `util.inspect` or a template string. Golden tests cover `example()` and `manifest()`.
+- **Lineage**:
+  - nestfinder `apps/api/src/config.ts:81-89` readSecretsKey and `mail/delivery-config.ts`: keeps secrets from mounted files and the error when a setting is present while its switch is off. The secret-file rule was hand-coded once per secret; now every secret var has it.
+  - Designed new: all-or-none groups name their missing members and conflicts are detected. A feature must not disable itself silently; envGroup and envOneOf declare them, and boot fails.
+  - mobile-code `server/src/config.ts` ConfigSchema: keeps per-variable docs and cross-field refusals. Descriptions lived only in comments, and no example file or secret list existed.
+- **Not included**: ExternalSecret YAML (k3s-publish renders it from `keel-env manifest` JSON); hot reload (config is derived once at boot); reading OpenBao directly (ESO syncs secrets into mounted files); dotenv (Node's `--env-file` covers local dev).
+
+### http-guard
+
+- **What it is**: Pure request guards on `Request` and `Headers`. It provides:
+  - the client address behind trusted proxies, given as a CIDR list only;
+  - rate keys with IPv6 widened to /64;
+  - an async, atomic, multi-rule limiter;
+  - origin checks against the request host or a host list, with same-site requests refused;
+  - a host pin, a JSON content type check and an embed-origin allowlist;
+  - request ids.
+
+  It also owns the HTTP failure kinds and the catalog that maps any failure to a status and a result/http `ErrorBody`. It never parses cookies: auth answers whether an ambient credential is present.
+- **Public surface**:
+```ts
+// . (neutral)
+export interface TrustedProxies { has(address: string): boolean }
+export function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, BadCidr>; // names the bad entry
+export function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string; // right-to-left walk
+export function rateKey(address: string): string;   // IPv4 as is; IPv6 (incl. embedded v4 tail) widened to /64
+export interface LimitRule { name: string; key: string; limit: number; windowMs: number }
+export interface RateLimiter {   // atomic within one call: a slot in every rule or none
+  take(rules: readonly LimitRule[]): Promise<Result<LimitTicket, RateLimited>>;   // rate_limited { rule, retryAfterMs }
+  refund(ticket: LimitTicket): Promise<void>;
+}
+export function memoryRateLimiter(o: { maxKeys: number; whenFull: "deny" | "evict-oldest"; clock: Pick<Clock, "now"> }): RateLimiter; // single-process
+export declare class LoopbackOriginAllowance { private constructor() }
+export function allowLoopbackOrigins(o: { mode: RuntimeMode; bindHost: string }): Result<LoopbackOriginAllowance, NotArmed>;
+export type OriginExpectation = { kind: "request-host" } | { kind: "hosts"; hosts: readonly string[] };
+export function checkOrigin(req: Request, o: { expect: OriginExpectation; ambientCredential: boolean; loopback?: LoopbackOriginAllowance }):
+  Result<"safe_method" | "same_origin" | "no_ambient_credential", OriginFailure>;  // same_site | cross_site
+export function checkEmbed(req: Request, o: { allowedOrigins: readonly string[]; allowNoOrigin: boolean; allowSameOrigin: boolean }):
+  Result<Headers, OriginNotAllowed>;   // returned headers carry ACAO and always Vary: Origin
+export function checkHost(req: Request, allowedHosts: readonly string[]): boolean;
+export function isJsonContentType(h: Headers): boolean;  export function isLoopbackHost(host: string): boolean;
+
+export const HttpFailures = defineFailures({ unauthenticated, forbidden, cross_origin_forbidden, origin_not_allowed, host_forbidden,
+  unsupported_content_type, body_too_large, malformed_json, invalid_body /* field? */, rate_limited /* retryAfterSeconds */,
+  not_found, conflict, unavailable, internal });
+export type HttpFailure = FailureOf<typeof HttpFailures>;
+export interface ErrorCatalog<F extends FailureBase> { status(f: F): number; response(f: F, o?: { requestId?: string }): Response } // body = result/http toErrorBody
+export function defineErrorCatalog<F extends FailureBase>(status: { [K in F["kind"]]: number }): ErrorCatalog<F>;
+export const REQUEST_ID_HEADER = "x-request-id";
+export function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string;
+
+// ./hono: guard({ trusted, origin, pinHosts?, ambientCredential(req), loopback?, bodyLimitBytes?, requireJson?, runWithContext?, logger? })
+//         embed(resolve), rateLimit(limiter, rules), errorHandler(catalog, { logger? })
+// ./node: peerOf(req), toRequest(req: IncomingMessage): Request, writeResponse(res, response)
+// ./testing: rateLimiterContract, describeRateLimiterConformance(make, api), originMatrix, clientAddressTable
+```
+- **Depends on**: base, result, env (RuntimeMode), log, contract-kit (`./testing` only); hono (peer, `./hono` only).
+- **Injected seams**: Clock and Random; the trusted-proxy list; the origin expectation and pinned hosts; the RateLimiter; the `ambientCredential` callback (answered by auth); the per-route embed resolver; `runWithContext` (log/pino's `withLogContext`, which binds the request id).
+- **Conformance kit**: `rateLimiterContract` runs against memory and any shared implementation. It covers:
+  - an atomic multi-rule take and an exact refund;
+  - deny-when-full versus evict;
+  - a concurrent burst, where N parallel takes against limit L give exactly L;
+  - a monotonic retryAfter.
+
+  Table tests cover:
+  - addresses: spoofed left hops, an untrusted peer with XFF, v4-mapped addresses, zone ids, embedded-IPv4 /64;
+  - origins: Sec-Fetch-Site first, same-site refusal for sibling subdomains, Origin and Referer fallback, one listed host riding into another, http-to-https behind TLS, the loopback allowance only when armed;
+  - embed: an unlisted origin gives 403, Vary is always set, and a GET without an Origin is allowed only with allowNoOrigin.
+- **Lineage**:
+  - mobile-code `server/src/account/http-util.ts:81-205`, `rate-limit.ts`, `dev-bypass.ts` isLoopbackOrigin: keeps the BlockList CIDR walk, boot failure on a bad entry, /64 widening with the IPv4 tail, the fail-closed key cap, reserve-then-refund, and the any-port loopback origin in dev. It fixes the module-level `setTrustedProxies`, the IncomingMessage types and the single-key sync limiter.
+  - Designed new: origin is compared with the request's own host, same-site is refused because sibling apps can share a registrable domain, and non-JSON bodies get 415. The rightmost XFF is never trusted without a trusted peer, and /64 widening handles an embedded IPv4 tail.
+  - nestfinder `apps/api/src/auth/same-origin.ts`, `routes.ts:78`: keeps the Sec-Fetch-Site fast path. Its boolean trust-proxy flag becomes a CIDR list.
+  - Designed new: the embed allowlist is server-side and per embed, Vary: Origin is always set, and a same-origin GET without an Origin is allowed (`checkEmbed`, `embed()`).
+  - Designed new: the limiter allows several rules atomically, with no trusted hop counts and no regex IP parsing.
+  - timetracking `src/ui/security.ts` isAllowedHost: keeps the host pin against DNS rebinding. The hard-coded hosts become an option.
+- **Not included**:
+  - Trusted hop counts: CIDR only.
+  - Generic credentialed CORS (hono/cors): `embed()` covers the embed case, and no app needs general credentialed CORS.
+  - hono/csrf: it fires only for form content types.
+  - A Redis or Postgres limiter: no deployment runs replicas, and the contract makes one a drop-in.
+  - Compression and CSP: app-specific.
+
+### lifecycle
+
+- **What it is**: The health contract reports build commit and version and classifies components as not_configured, ok or failed. Liveness and readiness are split. Shutdown runs in five ordered phases under a deadline, after a readiness drain delay. `PeriodicTask` is defined here once, and `lifecycle.every` registers a task on base.every and stops it first at shutdown. lifecycle handles only the server's own signals and drain, and starts no child processes (proc owns those).
+- **Public surface**:
+```ts
+// ./build (neutral, no Node): the build identity shared by /health and the web shell
+export interface BuildInfo { version: string; commit: string; builtAt?: string }
+export function buildInfo(env: Readonly<Record<string, string | undefined>>, mode: RuntimeMode,
+  names?: { commit?: string; version?: string }): Result<BuildInfo, BuildUnknown>;   // refuses "unknown" in production
+export const BUILD_META_NAME = "build-commit";
+export function buildMetaTag(b: BuildInfo): string;
+
+// . (neutral)
+export const COMPONENT_STATUSES = ["not_configured", "ok", "failed"] as const;
+export interface Component { name: string; gatesReadiness: boolean; status(): ComponentStatus | Promise<ComponentStatus>; detail?(): Record<string, unknown> }
+export const HEALTH_STATUSES = ["ok", "degraded", "draining"] as const;
+export interface HealthReport { status: HealthStatus; version: string; commit: string; startedAt: string;
+  components: Record<string, { status: ComponentStatus; gatesReadiness: boolean; detail?: Record<string, unknown> }> }
+export const SHUTDOWN_PHASES = ["unready", "stop-accepting", "close-connections", "flush", "close-resources"] as const;
+export interface PeriodicTask { name: string; intervalMs: number; immediate?: boolean; run(signal: AbortSignal): Promise<void> }
+export interface ProcessSurface { once(sig: "SIGTERM" | "SIGINT", fn: () => void): void; exit(code: number): void }
+export const ShutdownFailures = defineFailures({ hooks_failed /* failed: string[] */, deadline_exceeded /* phase: ShutdownPhase */ });
+export type ShutdownFailure = FailureOf<typeof ShutdownFailures>;
+export interface Lifecycle {
+  register(c: Component): void;
+  /** base.every underneath: single-flight, errors logged, stopped in "unready" before anything else. */
+  every(t: PeriodicTask): Cancel;
+  onShutdown(phase: ShutdownPhase, name: string, fn: () => Promise<void> | void): void;
+  health(): Promise<HealthReport>; liveness(): Response; readiness(): Promise<Response>;
+  readonly draining: boolean;
+  shutdown(reason: string): Promise<Result<void, ShutdownFailure>>;   // a failing hook does not stop later phases
+  installSignalHandlers(p: ProcessSurface): void;
+}
+export function createLifecycle(o: { build: BuildInfo; clock: Clock; logger?: Logger; drainDelayMs?: number; deadlineMs?: number }): Lifecycle;
+// ./hono: healthRoutes(l, paths?)  (defaults /healthz, /readyz, /health)
+// ./node: processSurface(); serve({ fetch, port, host, lifecycle }): Promise<{ port: number }>  (server closes in stop-accepting)
+// ./testing/process: fakeProcess()   ./testing: lifecycleContract, describeLifecycleConformance(make, api)
+```
+- **Depends on**: base, env (RuntimeMode), log, result, contract-kit (`./testing` only); @hono/node-server (`./node` only).
+- **Injected seams**: Clock; ProcessSurface; components and periodic tasks registered by the app and by keel packages (auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll, the approval-gate sweep).
+- **Conformance kit**: `lifecycleContract` with fakeProcess and base's fakeClock checks:
+  - phase order, and that a failing hook does not stop later phases;
+  - that the deadline exits 1, and readiness turns 503 before stop-accepting;
+  - that periodic tasks stop first and never overlap;
+  - that a not_configured component stays 200 while a configured but failed one gives 503.
+- **Lineage**:
+  - mobile-code `server/src/health.ts`, `http-server.ts:1431-1470` stop(), `web/src/runtime/pwa.ts:27`: keeps configured-and-failed distinct from not-configured, components that report but do not gate, the stop order, and a web build id from a meta tag. It fixes a payload welded to the product, the missing commit and readiness split, and hand-ordered stops. The meta tag now comes from the same BuildInfo.
+  - Designed new: a signal is handled once, under a deadline, with an injectable process.
+  - nestfinder `apps/api/src/server.ts` shutdown: keeps the exit code that reflects a close failure. It had no deadline and no drain delay.
+- **Not included**: per-request database probes (flappy, and they miss failures that are permanent from boot); metrics endpoints (no consumer); further shutdown phases; spawning or supervising children (proc).
+
+### push
+
+- **What it is**: push owns the Web Push contract and the server side. The neutral root holds the payload type and schema, subscription parsing limited to known push services, the presence-report wire shape and the Presence store type. installable imports the root and owns everything that runs in the browser or service worker; its worker passes the payload's action objects to showNotification unchanged. `./server` resolves VAPID keys, sends, classifies results, applies presence suppression and runs the digest. `./durable` holds delivery steps that the app's job system schedules.
+- **Public surface**:
+```ts
+// . (neutral)
+export interface PushPayload<A extends string = string> { kind: string; title: string; body: string; url: `/${string}`;
+  tag?: string; renotify?: boolean; actions?: readonly { action: A; title: string }[]; data?: Record<string, string> }
+/** Each action must be in actionIds and carry a non-empty title; unknown actions are dropped. */
+export function pushPayloadSchema<const A extends string>(actionIds: readonly A[]): z.ZodType<PushPayload<A>>;
+export interface PushSubscriptionInput { endpoint: string; p256dh: string; auth: string }
+export const SubscriptionFailures = defineFailures({ invalid_subscription, invalid_endpoint, unknown_push_service, invalid_keys });
+export type SubscriptionFailure = FailureOf<typeof SubscriptionFailures>;
+export const DEFAULT_PUSH_SERVICE_SUFFIXES: readonly string[];   // FCM, Mozilla autopush, Apple, WNS
+/** https:443 only, hostname under a known suffix (plus extras), P-256 key lengths; no IP literals. */
+export function parseSubscription(v: unknown, o?: { extraHostSuffixes?: readonly string[]; allowLocal?: boolean }):
+  Result<PushSubscriptionInput, SubscriptionFailure>;
+export const presenceReportSchema: z.ZodType<{ tab: string; visible: boolean }>;   // body of the app's presence route
+export interface Presence { report(owner: string, tab: string, visible: boolean): Promise<void>; visible(owner: string): Promise<boolean> }
+
+// ./server (node, web-push)
+export const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;
+export function resolveVapid(o: { configured?: { publicKey: string; privateKey: Secret }; subject: string; keyFile?: string;
+  fs?: KeyFileSeam; generate?: () => KeyPair }): { vapid?: Vapid; source: VapidSource };   // generated key written 0600
+export const SendFailures = defineFailures({ rejected /* status: number; retryable: boolean */, timeout, network });
+export type SendFailure = FailureOf<typeof SendFailures>;
+export interface PushTransport { send(to: PushSubscriptionInput, p: PushPayload, o?: { ttlS?: number; urgency?: Urgency; topic?: string }):
+  Promise<Result<"sent" | "gone", SendFailure>> }
+export function webPushTransport(v: Vapid, o?: { timeoutMs?: number; lib?: WebPushLib }): PushTransport;
+export interface SubscriptionStore { upsert(owner, deviceId, s): Promise<void>; remove(owner, deviceId): Promise<void>;
+  list(owner): Promise<{ deviceId: string; subscription: PushSubscriptionInput }[]>; noteResult(owner, deviceId, r, at: number): Promise<void> }
+export function memoryPresence(o: { clock: Pick<Clock, "now">; windowMs?: number; maxTabsPerOwner?: number }): Presence; // single-process
+export function createNotifier(o: { transport: PushTransport; store: SubscriptionStore; presence?: Presence; logger?: Logger }):
+  { send(owner: string, p: PushPayload, o?: { evenIfVisible?: boolean }): Promise<{ delivered: number; gone: number; failed: number; skipped: boolean }> };
+/** Coalesces near-simultaneous messages (iOS ignores tag collapse); groupKey carries every grouping dimension. */
+export function createDigest<M>(o: { windowMs: number; clock: Clock; dedupeKey(m: M): string; groupKey(m: M): string | undefined;
+  render(g: readonly M[]): PushPayload; deliver(p: PushPayload): Promise<void> }): { add(m: M): void; flush(): Promise<void> };
+
+// ./durable (steps only; the app's job system schedules deliver)
+export interface PushJobStore { claim(id: string, leaseS: number): Promise<PushJob | null>; sent(id: string): Promise<void>; failed(id: string, nextAt: number | null): Promise<void> }
+export const DurableFailures = defineFailures({ retry /* nextAt: number */, dropped /* reason: "max_age" | "max_attempts" */ });
+export type DurableFailure = FailureOf<typeof DurableFailures>;
+export function createDurableDelivery(o: { jobs: PushJobStore; notifier: Notifier; clock: Clock; random: Random;
+  backoff?: BackoffPolicy; leaseS?: number; maxAgeMs?: number; logger?: Logger }):
+  { deliver(id: string): Promise<Result<"sent" | "skipped" | "duplicate", DurableFailure>> };
+// ./testing/push-transport fakePushTransport(script)  ./testing/subscription-store memorySubscriptionStore()
+// ./testing/presence memoryPresence re-export  ./testing: subscriptionStoreContract, presenceContract, describe*Conformance
+```
+- **Depends on**: base, result, env (Secret), log, contract-kit (`./testing` only); web-push (`./server` only); zod (peer).
+- **Injected seams**: PushTransport; SubscriptionStore; PushJobStore; Presence; Clock and Random; the key-file fs seam; the app's payload rendering and copy. The app registers `digest.flush` with `lifecycle.every` and as a flush-phase hook.
+- **Conformance kit**: `subscriptionStoreContract` and `presenceContract`. Tests use fakePushTransport with scripted 201, 404, 410, 429 and 5xx answers. They check:
+  - gone removes the subscription, and a visible owner is skipped;
+  - the digest dedupes per key and never merges groups;
+  - durable delivery has a single winner under concurrent claim, drops after max age, and backs off per BackoffPolicy;
+  - parseSubscription refuses IP literals, http, unknown hosts and bad key lengths;
+  - pushPayloadSchema refuses an empty action title and drops actions outside actionIds;
+  - resolveVapid falls back through config, file, generated, ephemeral and disabled.
+- **Lineage**:
+  - mobile-code `server/src/vapid-store.ts`, `push-broker.ts`, `push-digest.ts`, `account/frame-check.ts`: keeps the VAPID key persisted on a volume, presence ref-counted per tab, the iOS digest, the collapse tag carrying every dimension, pairing pushes that never carry the code, and flush on shutdown. It fixes in-memory subscriptions on a floating deviceId, the missing retryable notion and unvetted endpoints. The suffix allowlist closes the internal-resolution hole.
+  - Designed new: sends are classified under a timeout, keys are length-checked, durable delivery uses a 60 s claim lease, backoff and a 24 h max age, and the presence window is 45 s. Designed new: delivery has no domain repository or sweep scheduler of its own, and a partial VAPID config never disables push silently.
+- **Not included**: the service-worker push and notificationclick handlers, browser opt-in and the presence reporter (installable); native APNs and FCM (nobody sends native push); a delivery scheduler (the app's job system); notification copy.
+
+### auth
+
+- **What it is**: Accounts and one session model for small private apps. The neutral root works on `Request` and `Headers`, and `authenticate(request)` is the entry every adapter mounts. Every credential is a 32-byte opaque token stored only as its sha256 in one sessions table: browser cookies, native bearers, paired devices and agent capability tokens. They differ by method, carrier, audience and a per-method `SessionPolicy` with rolling and absolute lifetimes.
+
+  auth also covers:
+  - argon2id passwords, verified through an injected `AuthCrypto`;
+  - a three-tier login limiter;
+  - magic links with a polling handoff, and single-use loopback links;
+  - stateful, audience-bound capability tokens that die with their parent session;
+  - idempotent bootstrap with a lockout check, and an operator CLI;
+  - a type-enforced dev bypass.
+
+  `credentialPolicy` is a required option. The `./node` crypto needs Node 24.7 or later, so auth declares that engines floor.
+- **Public surface**:
+```ts
+// . (neutral)
+export const AUTH_METHODS = ["password", "passkey", "magic_link", "loopback_link", "dev_bypass", "device", "capability"] as const;
+export const CARRIERS = ["cookie", "bearer"] as const;
+export interface SessionPolicy { idleTtlMs: number | null; absoluteTtlMs: number | null; touchThrottleMs: number }
+export interface ValidSession<R extends string> { accountId: string; sessionId: string; role: R; method: AuthMethod; carrier: Carrier;
+  audience: string | null; parentSessionId: string | null }
+export const LoginFailures = defineFailures({ invalid_credentials, rate_limited /* retryAfterMs */, password_disabled, account_disabled, link_invalid });
+export type LoginFailure = FailureOf<typeof LoginFailures>;
+export const AuthFailures = defineFailures({ unauthenticated /* reason: "none" | "unknown" | "expired" | "revoked" */, ambiguous_auth, wrong_audience, no_access });
+export type AuthFailure = FailureOf<typeof AuthFailures>;
+export interface AuthCrypto { hashPassword(p: Secret): Promise<string>; verifyPassword(p: Secret, phc: string): Promise<{ ok: boolean; needsRehash: boolean }>; hashToken(t: string): string }
+export type CookieScope = { kind: "host" } | { kind: "domain"; domain: string } | { kind: "loopback" };
+export function sessionCookieSpec(o: { baseName: string; scope: CookieScope; alsoClear?: readonly CookieScope[] }): CookieSpec; // host adds __Host-
+export declare class DevBypass { private constructor(); readonly accountId: string }
+export function armDevBypass(o: { mode: RuntimeMode; bindHost: string; cookie: CookieSpec; publicOrigin?: string; accountId: string }): Result<DevBypass, BypassRefused>;
+export function createAuth<const R extends string>(o: {
+  roles: readonly R[]; stores: AuthStores; crypto: AuthCrypto; limiter: RateLimiter; clock: Clock; random: Random; logger?: Logger;
+  sessions: { default: SessionPolicy; byMethod?: Partial<Record<AuthMethod, SessionPolicy>>; bearerPrefix?: string };
+  credentialPolicy: { passwordAfterPasskey: "allow" | "refuse"; recovery: boolean };
+  http: { cookie: CookieSpec; bearerOnlyHosts?: readonly string[]; audienceOf?(req: Request): string | null; devBypass?: DevBypass };
+  normalizeIdentifier?(raw: string): string | null; resolveRole?(a: Account<R>, c: { audience: string | null }): R | null | Promise<R | null>;
+  magicLinks?: { ttlMs: number; maxLivePerIdentifier: number; signup: "off" | "claim"; handoffs?: HandoffStore }; loginLimits?: LoginLimits;
+}): Auth<R>;
+export interface Auth<R extends string> {
+  authenticate(req: Request, o?: { touch?: boolean }): Promise<Result<ValidSession<R>, AuthFailure>>;
+  ambientCredential(req: Request): boolean;                      // answers http-guard
+  validate(token: string, o?: { touch?: boolean; audience?: string | null }): Promise<Result<ValidSession<R>, AuthFailure>>;
+  loginWithPassword(i: { identifier: string; password: Secret; rateKey: string; carrier: Carrier; audience?: string; label?: string }): Promise<Result<Minted<R>, LoginFailure>>;
+  mintSession(accountId: string, i: { method: AuthMethod; carrier: Carrier; audience?: string; label?: string; importToken?: Secret }): Promise<Minted<R>>;
+  revoke(accountId: string, sessionId: string): Promise<boolean>;   // cascades to child capabilities
+  revokeAll(accountId: string, o?: { except?: string }): Promise<string[]>; listSessions(accountId: string): Promise<SessionSummary[]>;
+  accounts: AccountsApi<R>;  // create -> Result (identifier_taken | invalid_identifier | unknown_role); ensure (rehash only on change, revoke all); setPassword; setRole; disable; list
+  capabilities: { mint(parent: ValidSession<R>, i: { audience: string; ttlMs?: number; label?: string }): Promise<string> };
+  magicLinks: MagicLinksApi<R>;  // issue (decoy ticket when refused), redeem, poll (handed over once)
+  loopbackLinks: { issue(accountId: string, ttlMs?: number): Promise<string>; redeem(token: string, carrier: Carrier): Promise<Result<Minted<R>, LoginFailure>> };
+  maintenance(): PeriodicTask; lockoutCheck(): Component;
+}
+// ./node: nodeAuthCrypto({ maxConcurrent?, legacy?: LegacyVerifier[] }) (argon2id PHC, OWASP params), scryptLegacy
+// ./hono: mount(auth) sets the session var, clears cookies on wrong_audience and no_access; requireSession(); requireRole(...); authRoutes(auth)
+// ./pg: pgAuthStores(db: Queryable, o?: { schema?; run?: PgScope }), authPgMigrations, AUTH_TABLES
+// ./stores/sqlite: sqliteAuthStores(db), authSqliteMigrations (sqlite-kit openDatabase + migrate)
+// ./cli runAuthCli(auth, argv, io)  ./contract zod wire schemas  ./browser createAuthClient({ baseUrl, fetch: FetchLike })
+// ./testing/auth-stores memoryAuthStores()  ./testing: authStoresContract, handoffStoreContract, describe*Conformance
+```
+- **Depends on**: base, result, env, log, http-guard (RateLimiter), lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase and migrate returning `Result<{from, to}, SqliteFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
+- **Injected seams**:
+  - AuthStores, HandoffStore (an in-memory default at the root), RateLimiter and AuthCrypto;
+  - Clock, Random and Logger;
+  - roles, resolveRole and normalizeIdentifier;
+  - the per-request audience resolver;
+  - PgScope, the run hook for row-level security;
+  - magic-link delivery, which is the app's job.
+- **Conformance kit**: `authStoresContract` runs against memory, sqlite, pg and any app adapter. It covers:
+  - only the hash is stored;
+  - rolling expiry on lastUsedAt, the absolute cap, per-method policies (including a null idle time for devices) and a throttled touch;
+  - wrong_audience on mismatch;
+  - a capability is revoked with its parent, a foreign revoke returns false, and revokeAll honours `except`;
+  - a disabled account kills its sessions;
+  - magic links are reusable until expiry, with a live-link cap;
+  - loopback links are single-use under concurrent redeem.
+
+  `handoffStoreContract` checks that the secret is hashed, handed over once and capped, and that decoys are never stored. Pure tests cover PHC bounds, dummy verify, scrypt rehash, ensure rehashing only on change, the armDevBypass refusal table, cookie scopes with clear-both, and bearer-only hosts.
+- **Lineage**:
+  - mobile-code `server/src/account/auth-service.ts:155-350`, `http-auth.ts:520-545`, `account/index.ts:100-155`, `dev-bypass.ts`: keeps sha256 at rest, the rolling plus absolute TTL, the 60 s touch throttle, `touch:false` re-checks, passkey-retires-password with recovery, the parent-domain cookie cleared under both scopes, bootstrap upsert, and the lockout warning. It fixes the single account, the native argon2 addon, a 999-line store, the header-rewriting bypass and the cookie name kept in module state. Its node:http server mounts the root API through http-guard/node.
+  - Designed new: magic links are hashed and reusable (at most 3 live), the installed-app handoff uses a decoy, bearers carry a prefix with a sliding lifetime, sessions are bound to the client host, roles can come from a list the app supplies, and an app host can be bearer-only. Sessions live in one table with an audience; copy and prefixes come from the app.
+  - nestfinder `packages/db/src/password.ts`, `auth/rate-limit.ts`, `session.ts`, `agent/cap.ts`: keeps node:crypto argon2id, dummyVerify, the three-tier limiter with success refund and __Host- Lax cookies. It drops the fixed 30-day TTL. The HMAC-signed cookie is dropped after one release of dual read. Stateless HMAC caps become stateful capability sessions.
+  - timetracking `src/runtime/ui-secret.ts`, `src/ui/security.ts`: keeps the CLI-minted login link and the long-lived cookie. Its stateless 400-day HMAC cookie becomes a loopback link with its own policy against the sqlite store.
+  - Designed new: a password change revokes sessions, and hashes from an injected legacy verifier are rehashed on login.
+- **Not included**:
+  - OAuth and OIDC, and a platform login proxy: no consumer, and the app needs per-person identity.
+  - Signup UI and email verification.
+  - TOTP and SMS factors: passkeys are the strong factor.
+  - Stateless signed sessions or capabilities: they cannot be revoked one at a time.
+  - Tenancy beyond the audience string and resolveRole.
+  - Universal-link association files.
+  - Credential-entry screens: product code built from primitives.
+
+### auth-passkey
+
+- **What it is**: WebAuthn passkey enrolment and discoverable login for apps with several accounts. It wraps @simplewebauthn behind an injectable `WebAuthnLib`. Challenge stores are bounded per kind, and the module applies auth's credential policy. It ships its own Postgres and SQLite migrations, so an app without passkeys gets no passkey tables.
+- **Public surface**:
+```ts
+// . (neutral)
+export interface PasskeyStore {
+  insert(i: { accountId: string; credentialId: string; publicKey: Uint8Array; counter: number; transports?: string[]; label?: string }): Promise<string>;
+  findByCredentialId(id: string): Promise<StoredPasskey | null>; listForAccount(accountId: string): Promise<StoredPasskey[]>;
+  updateCounter(id: string, counter: number, usedAt: number): Promise<void>; remove(i: { id: string; accountId: string }): Promise<boolean>;
+}
+export interface ChallengeStore { put(kind: ChallengeKind, id: string, c: PendingChallenge): Promise<void>; take(kind: ChallengeKind, id: string): Promise<PendingChallenge | null> }
+export function memoryChallengeStore(o: { maxPendingPerKind: number; clock: Pick<Clock, "now"> }): ChallengeStore;  // single-process
+export interface WebAuthnLib { /* the four @simplewebauthn/server ceremony functions */ }
+export const EnrollFailures = defineFailures({ not_allowed, expired, invalid });
+export type EnrollFailure = FailureOf<typeof EnrollFailures>;
+export const PasskeyRevokeFailures = defineFailures({ not_allowed, not_found });
+export type PasskeyRevokeFailure = FailureOf<typeof PasskeyRevokeFailures>;
+export interface Passkeys<R extends string> {
+  startRegistration(s: ValidSession<R>): Promise<Result<{ challengeId: string; options: CreationOptionsJSON }, NotAllowed>>;
+  finishRegistration(s: ValidSession<R>, challengeId: string, r: RegistrationResponseJSON, label?: string): Promise<Result<{ passkeyId: string }, EnrollFailure>>;
+  startLogin(): Promise<{ challengeId: string; options: RequestOptionsJSON }>;
+  finishLogin(i: { challengeId: string; response: AuthenticationResponseJSON; carrier: Carrier; rateKey: string; audience?: string; label?: string }):
+    Promise<Result<Minted<R>, LoginFailure>>;
+  list(accountId: string): Promise<{ id: string; label: string | null; createdAt: number; lastUsedAt: number | null }[]>;
+  revoke(s: ValidSession<R>, id: string): Promise<Result<void, PasskeyRevokeFailure>>;
+}
+export function createPasskeys<R extends string>(auth: Auth<R>, store: PasskeyStore, o: { rpId: string; rpName: string;
+  origins: readonly string[]; webauthn: WebAuthnLib; clock: Clock; random: Random; challengeTtlMs?: number;
+  challenges?: ChallengeStore; userVerification?: "required" | "preferred" }): Passkeys<R>;
+// ./server: simpleWebAuthnLib (@simplewebauthn/server)   ./hono: passkeyRoutes(passkeys, o)
+// ./browser: passkeySupported(); enrollPasskey(client, label?); loginWithPasskey(client)   (@simplewebauthn/browser, Result-typed)
+// ./pg: pgPasskeyStore(db, o?), passkeyPgMigrations   ./stores/sqlite: sqlitePasskeyStore(db), passkeySqliteMigrations   ./contract: zod ceremony bodies
+// ./testing/webauthn fakeWebAuthn()  ./testing/passkey-store memoryPasskeyStore()  ./testing: passkeyStoreContract, describePasskeyStoreConformance
+```
+- **Depends on**: auth, base, result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only); @simplewebauthn/server (`./server`), @simplewebauthn/browser (`./browser`); zod (peer). Its `./pg` and `./stores/sqlite` import Queryable, Migration and SqliteMigration directly, not through auth.
+- **Injected seams**: PasskeyStore, ChallengeStore, WebAuthnLib, Clock, Random, and the relying-party settings.
+- **Conformance kit**: `passkeyStoreContract` covers counter updates and a foreign-account removal returning false, against memory, sqlite and pg. Policy tests use fakeWebAuthn:
+  - the first passkey is allowed from a password session, and later ones need a passkey session unless recovery is on;
+  - with `refuse`, password sessions die on the next validate;
+  - a flood of one challenge kind never evicts the other;
+  - challenges are single-use and expire.
+- **Lineage**: mobile-code `server/src/account/auth-service.ts:396-556`, `web/src/runtime/auth.ts`. It keeps injectable WebAuthn, per-kind challenge caps, single-use expiring challenges, the counter update, password re-enabled when the last passkey is deleted, and the browser outcome type. It fixes the single account, `allowCredentials` listing one account's keys, and the hard-coded rpName. Login is now discoverable.
+- **Not included**: attestation verification (attestation type `none`); conditional-UI tuning beyond @simplewebauthn/browser.
+
+### auth-pairing
+
+- **What it is**: Pairs a headless device, such as a daemon or CLI, with an account by comparing codes. The server stores only the code's hash, caps attempts, and keeps requests across restarts. On approval it mints an ordinary auth session with method `device` and carrier `bearer`, revokes the session of any device it replaces, persists, and then hands the token over once. Devices are auth sessions, so revocation, listing and `touch:false` re-checks come from auth.
+- **Public surface**:
+```ts
+// . (neutral)
+export const PAIRING_CLOSE_REASONS = ["declined", "expired", "capacity", "unavailable"] as const;
+export const REPLACES = ["active", "revoked"] as const; export type Replaces = (typeof REPLACES)[number] | null;
+export const DEVICE_SOURCES = ["paired", "configured"] as const;
+export const PairingFailures = defineFailures({ invalid_code, not_found, gone, owned_elsewhere, invalid_name });
+export type PairingFailure = FailureOf<typeof PairingFailures>;
+export const PairingRequestFailures = defineFailures({ capacity, rate_limited /* retryAfterMs: number */ });
+export type PairingRequestFailure = FailureOf<typeof PairingRequestFailures>;
+export interface PairingChannel { send(token: string): void; close(reason: PairingCloseReason): void; isOpen(): boolean }
+export interface PairingStores {
+  requests: { create(r: NewPairingRequest): Promise<void>; find(id: string): Promise<PairingRequestRow | null>;
+    spendAttempt(id: string): Promise<number>; settle(id: string, outcome: string, at: number): Promise<void>; stale(before: number): Promise<string[]> };
+  devices: { upsert(d: DeviceUpsert): Promise<{ replaces: Replaces; previousSessionId: string | null }>; bySession(sessionId: string): Promise<DeviceRow | null>;
+    list(accountId: string): Promise<DeviceRow[]>; rename(accountId: string, deviceId: string, name: string): Promise<boolean>;
+    remove(i: { deviceId: string; accountId: string }): Promise<string | null> };   // metadata only; the credential is auth's session row
+}
+export interface Pairing<R extends string> {
+  request(i: { deviceId: string; label: string; codeHash: string; rateKey: string; channel: PairingChannel }):
+    Promise<Result<{ requestId: string; replaces: Replaces }, PairingRequestFailure>>;
+  approve(s: ValidSession<R>, requestId: string, code: string, name: string): Promise<Result<{ deviceId: string; replaces: Replaces }, PairingFailure>>;
+  decline(s: ValidSession<R>, requestId: string): Promise<void>;
+  pending(accountId: string): Promise<{ requestId: string; label: string; replaces: Replaces; expiresAt: number }[]>;
+  dropChannel(requestId: string): Promise<void>;
+  ensureConfigured(i: { deviceId: string; accountId: string; name: string; token: Secret }): Promise<void>; // deploy-config token as device session
+  device(s: ValidSession<R>): Promise<DeviceRow | null>; revokeDevice(s: ValidSession<R>, deviceId: string): Promise<boolean>;
+  sweep(): PeriodicTask; close(): void;
+}
+/** Throws InvariantError if auth has no sessions.byMethod.device policy (a wiring bug). */
+export function createPairing<R extends string>(auth: Auth<R>, o: { stores: PairingStores; limiter: RateLimiter; clock: Clock; random: Random;
+  ttlMs?: number; maxAttempts?: number; maxParked?: number; labelMax?: number; nameRule?(n: string): string | undefined;
+  notify?(p: { requestId: string; label: string }): Promise<void>; logger?: Logger }): Pairing<R>;
+// ./device (node): newPairingCode(random, length?); normalizePairingCode(input); hashPairingCode(code);
+//                  DEVICE_RETRY: BackoffPolicy (1 to 30 min, full jitter) for base.backoffDelay
+// ./pg: pgPairingStores(db, o?), pairingPgMigrations   ./stores/sqlite: sqlitePairingStores(db), pairingSqliteMigrations
+// ./testing/pairing-stores memoryPairingStores()  ./testing/pairing-channel fakeChannel()  ./testing: pairingStoresContract, describe*Conformance
+```
+- **Depends on**: auth, http-guard, lifecycle, base, result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only).
+- **Injected seams**: PairingStores; PairingChannel (WebSocket, SSE or long-poll); `notify` (normally push's Notifier, and never given the code); nameRule; auth's device SessionPolicy.
+- **Conformance kit**: `pairingStoresContract` runs against memory, sqlite and pg. Behaviour tests check:
+  - the code is stored only hashed, and a request burns after max attempts, while `invalid_name` spends no attempt;
+  - a dropped channel settles the row, and `gone` leaves no session behind;
+  - `owned_elsewhere` is returned for a foreign device id;
+  - re-pairing revokes the previous session and reports `replaces`;
+  - the device token validates with method `device` and survives a restart, and revokeDevice kills it;
+  - notify never sees the code, and the parked count is capped.
+- **Lineage**: mobile-code `server/src/pairing-service.ts`, `server/src/account/types.ts:58-67` DeviceRow, `docs/research/31-relay-account-model.md §3`. It keeps hash-only storage, five attempts, a per-IP window, a bounded label, distinct close reasons, settle-on-drop plus a sweep, persist-then-send, `replaces`, and the cooldown inside the device. It fixes the weld to the daemon envelope, the machine registry and a single account, and the separate device-token table (DAEMON_TOKENS now go through `ensureConfigured`).
+- **Not included**: QR rendering and the approve card (app UI, which follows arm-then-confirm); the machine registry and session routing (product code).
+
+### mail
+
+- **What it is**: A mail sender port. A send returns an accepted value or a typed failure: `failed`, with a retryable flag, or `uncertain`. An uncertain send must never be repeated. The messageId is chosen and stored before the first byte goes out. The transports are a file outbox for dev and browser tests and SMTP through nodemailer. The env fragment selects exactly one transport through envOneOf.
+- **Public surface**:
+```ts
+// . (neutral)
+export interface MailAttachment { filename: string; contentType: string; content: Uint8Array }
+export interface MailMessage { messageId: string; to: string; subject: string; text: string; html?: string;
+  replyTo?: string; inReplyTo?: string; attachments?: readonly MailAttachment[] }
+export const MailFailures = defineFailures({ failed /* retryable: boolean */, uncertain });   // messages never carry keys or bodies
+export type MailFailure = FailureOf<typeof MailFailures>;
+export const TRANSPORT_KINDS = ["outbox", "smtp"] as const;
+export interface MailSender { readonly kind: TransportKind; readonly from: string;
+  send(m: MailMessage): Promise<Result<{ detail: string; providerId?: string }, MailFailure>> }
+export function isMailAddress(v: string): boolean;
+export function newMessageId(domain: string, random: Random): string;
+export const MessageFailures = defineFailures({ bad_recipient, attachment_too_large, empty_body });
+export type MessageFailure = FailureOf<typeof MessageFailures>;
+export function checkMessage(m: MailMessage, o?: { maxAttachmentBytes?: number }): Result<void, MessageFailure>;
+export function checkEndpoint(mode: RuntimeMode, e: { host: string; tls: "implicit" | "starttls" | "plain"; allowSelfSigned?: boolean }):
+  Result<void, EndpointRefused>;   // dev: loopback only; plain or self-signed only on loopback
+export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract<MailEnvShape>;   // envOneOf over the two groups
+// ./outbox (node): outboxSender({ file, from, clock })
+// ./smtp (node, nodemailer): smtpSender({ host, port, tls, user, password: Secret, from, mode, allowSelfSigned? })
+// ./node: senderFromEnv(values, { mode, clock, random, logger? }): MailSender | undefined
+// ./testing/sender memorySender(script?)  ./testing: senderContract, describeSenderConformance(make, api)
+```
+- **Depends on**: base, result, env, log, contract-kit (`./testing` only); nodemailer (`./smtp` only).
+- **Injected seams**: Clock and Random; the outbox path. Message rendering belongs to the app.
+- **Conformance kit**: `senderContract` runs each transport against a local fake: a loopback SMTP sink for SMTP. Classification tables give `failed` for a 4xx or 5xx, a connect failure or EAUTH, and `uncertain` for anything after DATA. Failure messages never carry keys or bodies. checkEndpoint has its refusal table.
+- **Lineage**:
+  - Designed new: env selection reports conflicts. `send()` returns a Result, attachments are bytes, and env names come from the app.
+  - nestfinder `apps/api/src/mail/transport.ts`, `delivery-config.ts`: keeps the accepted, failed and uncertain classification, messageId chosen first, isMailAddress, the loopback and TLS guard, and the password read from a file. Sending is split from IMAP.
+- **Not included**: IMAP sync and bounce parsing (nestfinder product logic); HTML templates (brand code); a send queue (the app's job system retries under the uncertain rule).
+
+## Vocabulary shared with other domains
+
+**Defined here**
+- **log**: `Logger`, `Fields`, `Level`, `noopLogger` and `RunWithContext`. Every keel package takes `logger?: Logger`.
+  - `log/redact` provides `createRedactor`, `redactUrl`, `redactHeaders`, `CREDENTIAL_SHAPES` and `REDACTED`. drive, agent-claude-wire, browser (traces) and any `redact?(text)` seam call these.
+  - `log/pino` provides `createLogger`, `withLogContext` and `logContext`.
+  - `log/testing/logger` holds `memoryLogger`, the only Logger fake in keel.
+- **env**: `RuntimeMode`, `Secret`, `EnvContract`, `InferEnv`, `envGroup`, `envOneOf`, `EnvProblems` (`EnvProblem`), `EnvFailures` (`EnvFailure`), `SecretManifest` and `secretManifestSchema`.
+  - k3s-publish renders the `keel-env manifest` JSON into ExternalSecret YAML.
+  - agent-stdio's child environment builder uses `Loaded.secretValues()` and the manifest names as its deny list.
+- **http-guard**: `HttpFailures` (`HttpFailure`), `ErrorCatalog`, `defineErrorCatalog`, `REQUEST_ID_HEADER`, `TrustedProxies`, `clientAddress`, `rateKey`, `RateLimiter`, `LimitRule`, `OriginExpectation`, `LoopbackOriginAllowance` and `isLoopbackHost`.
+  - `http-guard/node` provides `toRequest` and `writeResponse`. agent-sessions' dispatch handler and auth mount through them on node:http.
+- **lifecycle**: `PeriodicTask` (its only definition), `Component`, `ComponentStatus`, `HealthReport`, `ShutdownPhase`, `ShutdownFailures` (`ShutdownFailure`) and `Lifecycle.every`.
+  - auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll and the approval-gate sweep all register through `lifecycle.every`.
+  - `lifecycle/build` provides `BuildInfo`, `BUILD_META_NAME` and `buildMetaTag`. installable imports `BUILD_META_NAME` for its update sources and Vite plugin.
+- **auth**: `AuthMethod`, `Carrier`, `SessionPolicy`, `ValidSession`, `AuthFailures` (`AuthFailure`), `LoginFailures` (`LoginFailure`), `AuthCrypto`, `CookieSpec`, `CookieScope`, `DevBypass`, `PgScope` and the store interfaces. Account ids are opaque strings, and roles and audiences are app strings.
+  - The app's `authorize` for agent-sessions' `createDispatchHandler` wraps `auth.authenticate` and returns `DispatchAuthFailures` (owned by agent-sessions): `AuthFailures` `unauthenticated` and `ambiguous_auth` map to `unauthorized` (401), and `wrong_audience` and `no_access` map to `forbidden` (403).
+  - log-stream's SSE and WebSocket endpoints authenticate at connect and re-check with `validate(token, { touch: false })`, closing on failure.
+  - The server mints an agent's callback token with `capabilities.mint(parent, { audience })`.
+- **auth-passkey**: `PasskeyStore`, `ChallengeStore`, `WebAuthnLib`, `EnrollFailures` (`EnrollFailure`) and `PasskeyRevokeFailures` (`PasskeyRevokeFailure`).
+- **auth-pairing**: `PairingFailures` (`PairingFailure`), `PairingRequestFailures` (`PairingRequestFailure`), `PAIRING_CLOSE_REASONS`, `Replaces` and `DEVICE_RETRY`.
+- **push**: `PushPayload<A>` (actions as `{ action: A; title: string }` objects), `pushPayloadSchema`, `PushSubscriptionInput`, `parseSubscription`, `SubscriptionFailures` (`SubscriptionFailure`), `presenceReportSchema` and `Presence`; `./server` `SendFailures` (`SendFailure`) and `./durable` `DurableFailures` (`DurableFailure`). installable depends on the push root only.
+- **mail**: `MailSender`, `MailMessage`, `MailFailures` (`MailFailure`), `MessageFailures` (`MessageFailure`) and `TransportKind`.
+
+**Imported**
+- **base**: `Clock` (or `Pick<Clock,'now'>`), `every`, `Random`, `randomToken`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `sleep`, `withTimeout`, `FetchLike` and `Cancel`. The fakes come from `base/testing/*`.
+- **result**: `Result`, `ok`, `err`, `defineFailures`, `Failures`, `FailureOf` and `InvariantError`. `result/http` provides `ErrorBody` and `toErrorBody`, which are the only HTTP error envelope.
+- **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`.
+- **pg-kit**: `Queryable`, `Migration`, and the `./migrate` runner that applies `authPgMigrations`, `passkeyPgMigrations` and `pairingPgMigrations` under its advisory lock.
+- **sqlite-kit**: `openDatabase`, `migrate` (returning `Result<{from, to}, SqliteFailure>`) and `SqliteMigration`.
+- **zod 4**: a peer dependency.
+
+## Measurements before choices are final
+
+- **Argon2id cost**: on the k3s node, time hash and verify at OWASP parameters with 1, 4 and 16 concurrent calls, in a pod with the intended memory limit. The target is 50 to 250 ms. The result sets `nodeAuthCrypto({ maxConcurrent })` and the pod limits.
+- **Trusted proxy range**: in a galley pod behind Traefik, log the socket peer and the raw X-Forwarded-For from a phone on mobile data and on wifi, over IPv4 and IPv6. This sets the CIDR list. Then confirm that a direct pod-IP request with a forged XFF is keyed on the peer.
+- **Cookies on iOS**: confirm that a `__Host-` Secure Lax cookie survives a relaunch of the installed PWA on the production host. Check whether Safari keeps Secure cookies on `http://localhost`. If it does not, the loopback CookieScope drops Secure.
+- **Magic-link handoff on iOS**: request a link from the installed PWA, open it in Safari, and confirm the PWA's poll receives the session. Measure the poll interval that keeps handover under about 2 s.
+- **Passkeys**: enrol and log in with Face ID, both in Safari and in the installed PWA, with two accounts on one device. Discoverable selection must work, or login falls back to an identifier-first flow.
+- **Drain timing**: measure the time from SIGTERM until Traefik stops routing during a rollout. Set `drainDelayMs` above it and confirm zero 5xx responses. The manifest's `terminationGracePeriodSeconds` exceeds `drainDelayMs` plus `deadlineMs`.
+- **Web Push to iOS installed PWAs**: record the endpoint hostnames returned, which confirms `DEFAULT_PUSH_SERVICE_SUFFIXES`. Also record delivery latency, foreground suppression, and the status after the app is removed (404 or 410 is expected).
+- **node:sqlite on the session hot path**: run concurrent validate plus touch with WAL and busy_timeout, and check for SQLITE_BUSY and the p99. A failure moves touch to a batched write.
+- **better-auth**: check its current source for token hashing at rest and an absolute session cap, to confirm or retract that reason in the decision below.
+
+## Decisions
+
+- **Auth is keel's own** (auth, auth-passkey, auth-pairing), wrapping @simplewebauthn and node:crypto. better-auth is not adopted: it owns its schema and migrations, which clashes with row-level security and plain SQL; it lacks the loopback link, a dev bypass that refuses to arm, pairing and revocable audience-bound capability tokens; and its release pace fights exact pins.
