@@ -54,14 +54,15 @@ interface AgentBackend { id; capabilities(): Capabilities; start(spec, deps): Ag
 const agentEventTypes: EventTypeRegistry;                 // defineEventTypes({ prefix: "", version: 1, types: AGENT_EVENT_SCHEMAS })
                                                           // AGENT_EVENT_SCHEMAS: record from each of the 13 arm names to its zod schema
 function checkSpec(spec, caps): readonly string[];        // all problems at once; [] = acceptable
-const DecisionFailures = defineFailures({ not_offered, unknown_option, other_not_allowed, wrong_kind }); type DecisionFailure
+const DecisionFailures: Failures<{ not_offered: {}; unknown_option: {}; other_not_allowed: {}; wrong_kind: {} }> = defineFailures({...}); type DecisionFailure
 function checkDecision(req, d): Result<Decision, DecisionFailure>;
 function joinAnswer(selected: readonly string[], other?: string): string; // "A, B, own words"
 // "./transcript": type LoggedEvent = LogRow<AgentEventBody>; Transcript { items, order, phase, settings, offers?, notices, lastTurn?, head }
 //   applyEvents(t, rows): Transcript   // reads each body through agentEventTypes.parseStoredBody(body, v); an Err makes the row a
 //                                       // skipped foreign row, with head still advancing; seq <= head is a no-op
 // "./messages": MessagesClient, MessagesRequest{toolChoice?}, MessagesChunk (done carries stopReason, usage; terminal { type: "error"; error: MessagesWireFailure }),
-//   MessagesFailures = defineFailures({ rate_limited: {retryAfterMs?}, overloaded: {retryAfterMs?}, auth: {}, invalid: {status}, network: {}, aborted: {} }),
+//   MessagesFailures: Failures<{ rate_limited: {retryAfterMs?: number}; overloaded: {retryAfterMs?: number}; auth: {}; invalid: {status: number};
+//     network: {}; aborted: {} }> = defineFailures({...}),
 //   type MessagesFailure, type MessagesWireFailure = ReturnType<typeof MessagesFailures.toWire>;
 //   MessagesClient.stream(req, signal) never throws and ends after exactly one done or error chunk, with nothing after it;
 //   ModelStepMeter{beforeRequest, afterResponse}, McpClientFactory, McpConnection, McpFailures
@@ -91,7 +92,9 @@ function joinAnswer(selected: readonly string[], other?: string): string; // "A,
 export const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"] as const;
 export const PinSchema: z.ZodType<Pin>;   // tool, version (x.y.z), registry, upstream?, platforms{spec, entry, tarballIntegrity, files{sha256}},
                                           // unverifiedPlatforms, artifacts (vendored schema, contract.json => sha256), limits/risk notes are not here
-export const PinFailures = defineFailures({ missing, unsupported_platform, mismatch /* file, expected, found */, install_failed, contended });
+export const PinFailures: Failures<{ missing: {}; unsupported_platform: {}; mismatch: { file: string; expected: string; found: string };
+  install_failed: {}; contended: {} }> = defineFailures({ missing: z.object({}), unsupported_platform: z.object({}),
+  mismatch: z.object({ file: z.string(), expected: z.string(), found: z.string() }), install_failed: z.object({}), contended: z.object({}) });
 export interface PinRef { pinFile: URL }
 export interface Installed { bin: string; dir: string; version: string }
 export interface CacheOptions { cacheRoot?: string /* default <cache>/cli-pin from base/paths */; platform?: Platform; fetch?: FetchLike; logger?: Logger }
@@ -129,7 +132,8 @@ export function stopChild(child: ChildLike, o: { graceMs: number; clock: Clock }
 export function readJsonLines(src: TextSource, onValue: (v: unknown) => void, onMalformed?: (raw: string) => void): Cancel;
 export function writeJsonLine(sink: TextSink, value: unknown): boolean;
 export function tailBuffer(limitBytes: number): { push(c: string): void; text(): string };
-export const CorrelatorFailures = defineFailures({ timeout, not_running, remote_error });
+export const CorrelatorFailures: Failures<{ timeout: {}; not_running: {}; remote_error: {} }> =
+  defineFailures({ timeout: z.object({}), not_running: z.object({}), remote_error: z.object({}) });
 export interface Correlator<T = Json> { readonly generation: string; readonly size: number;
   open(timeoutMs: number, id?: string): { key: string; id: string; settled: Promise<Result<T, CorrelatorFailure>> }; // never rejects
   resolve(key: string, v: T): boolean; fail(key: string, message: string): boolean; closeAll(): void }
@@ -221,7 +225,7 @@ export interface SessionManager {
 export function createSessionManager(o: ManagerOptions): SessionManager;
 export function createDeltaCoalescer(o: { windowMs; maxBytes; clock: Clock; flush(b: AgentEventBody[]): Promise<void> }): { push(b): void; drain(): Promise<void> };
 // "./log-route": agentLogRoute({ deltas: "extend" | "publish" } = { deltas: "extend" }): (b: AgentEventBody) => readonly SinkOp<AgentEventBody>[]  // SinkOp from the event-log root
-// "./http": DispatchAuthFailures = defineFailures({ unauthorized: {}, forbidden: {} }); type DispatchAuthFailure
+// "./http": DispatchAuthFailures: Failures<{ unauthorized: {}; forbidden: {} }> = defineFailures({...}); type DispatchAuthFailure
 //   createDispatchHandler(manager, { authorize(req: Request): Promise<Result<{ key: string; principal: string }, DispatchAuthFailure>>; logger? })
 //            : (req: Request) => Promise<Response>
 // "./testing": sessionStoreContract, describeSessionStoreConformance;  "./testing/session-store": memorySessionStore()

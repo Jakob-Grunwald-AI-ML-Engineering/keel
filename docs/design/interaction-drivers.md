@@ -35,9 +35,11 @@ export type NeedsOwnerReason = 'device-locked'|'automation-passcode'|'trust-prom
 export const RESOURCE_TYPES: readonly ['sim', 'runner', 'android-device']; export type ResourceType = (typeof RESOURCE_TYPES)[number];
 export const EXIT: { ok: 0; failed: 1; usage: 2; missing: 3; unreachable: 4; timeout: 5; busy: 6; unsupported: 7; owner: 10 /* 8 and 9 left free so owner states stand apart */ };
 // one kind per code; every payload is { hint: string; needsOwner?: NeedsOwnerReason; details?: DriveDetails }
-export const DriveFailures: Failures<{ USAGE; TOOL_MISSING; BROWSER_MISSING; CHANNEL_MISSING; LAUNCH_FAILED; ATTACH_FAILED; DISPLAY_UNAVAILABLE;
-  PROFILE_LOCKED; SERVER_NOT_UP; SERVER_EXITED; WAIT_TIMEOUT; TARGET_NOT_FOUND; TARGET_COVERED; TAP_MISSED; TYPE_MISMATCH; KEYBOARD_NOT_UP;
-  DEVICE_NOT_FOUND; DEVICE_UNREACHABLE; TUNNEL_UNAVAILABLE; RUNNER_NOT_READY; RUNNER_SHARED; LEASE_HELD; UNSUPPORTED; NEEDS_OWNER; TEARDOWN_INCOMPLETE }>;
+export const DriveFailures: Failures<{ USAGE: {}; TOOL_MISSING: {}; BROWSER_MISSING: {}; CHANNEL_MISSING: {}; LAUNCH_FAILED: {};
+  ATTACH_FAILED: {}; DISPLAY_UNAVAILABLE: {}; PROFILE_LOCKED: {}; SERVER_NOT_UP: {}; SERVER_EXITED: {}; WAIT_TIMEOUT: {};
+  TARGET_NOT_FOUND: {}; TARGET_COVERED: {}; TAP_MISSED: {}; TYPE_MISMATCH: {}; KEYBOARD_NOT_UP: {}; DEVICE_NOT_FOUND: {};
+  DEVICE_UNREACHABLE: {}; TUNNEL_UNAVAILABLE: {}; RUNNER_NOT_READY: {}; RUNNER_SHARED: {}; LEASE_HELD: {}; UNSUPPORTED: {};
+  NEEDS_OWNER: {}; TEARDOWN_INCOMPLETE: {} }>;
 export type DriveFailure = FailureOf<typeof DriveFailures>; export type DriveErrorCode = DriveFailure['kind'];
 export interface DriveDetails { holder?: string; until?: string; tail?: string[] }
 export function exitOf(kind: DriveErrorCode): number;   // owner kinds 10
@@ -99,7 +101,8 @@ export function executePlan<T extends string>(plan: TeardownAction<T>[], deps: T
 export function findOrphans<T extends string>(records: OwnedRecord<T>[], procs: Proc[]): TeardownAction<T>[];
 export function watchdogVerdict(i: { record?: OwnedRecord<string>; ownerAlive: boolean; now: number; unreadable: boolean }): 'wait' | 'teardown' | 'exit';
 export function inProcessOwner<T extends string>(deps: TeardownDeps<T>): { claim(c: Claim<T>): void; cleanup(): Promise<TeardownReport> };
-export const ProcFailures: Failures<{ spawn_failed; port_in_use; server_not_up; server_exited; lease_held; no_lease; state_unreadable; aborted }>;
+export const ProcFailures: Failures<{ spawn_failed: {}; port_in_use: {}; server_not_up: {}; server_exited: {}; lease_held: {}; no_lease: {};
+  state_unreadable: {}; aborted: {} }>;
 export type ProcFailure = FailureOf<typeof ProcFailures>;
 // ./supervisor
 export class Supervisor<T extends string> { static start(o: { session: string; stateDir: string; ttlMs?: number; keep?: boolean; deps: SupervisorDeps<T> }): Promise<Result<Supervisor<T>, ProcFailure>>;
@@ -181,7 +184,7 @@ export function networkSettledMs(e: readonly RequestEntry[], quietMs: number): n
 export function snapshot(page: Page): Promise<PageSnapshot | undefined>;   // undefined mid-navigation
 export function sharedBrowser(o: LaunchOptions & { pool: ResourcePool<Browser> }): { get(): Promise<Result<Browser, DriveFailure>>; close(): Promise<void> };
 export function hasGuiSession(env: Record<string, string>): boolean;
-export const BrowserFailures: Failures<{ pdf_timeout; too_large; render_failed; busy; aborted; closed }>;
+export const BrowserFailures: Failures<{ pdf_timeout: {}; too_large: {}; render_failed: {}; busy: {}; aborted: {}; closed: {} }>;
 export type BrowserFailure = FailureOf<typeof BrowserFailures>;
 // ./detect (neutral) PageState 'ok'|'unavailable'|'gone'|'unknown'; Detector; classifyPage(s, detectors)   // detectors are supplied by the app
 // ./fence  createFence({ allowHosts?, forbidden: UrlRule[] }, { clock, onBlocked(hit) }): Fence { install(target): Promise<() => Promise<void>>; hits }

@@ -3,7 +3,8 @@
 A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board.
+tracked in GitHub Issues and the project board. Built so far, none published: `dev-config`, `result`,
+`contract-kit`.
 
 ## This repository is public
 
@@ -34,7 +35,8 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   `catalog:peers`. Its settings block is a copy of `packages/dev-config/pnpm-settings.yaml`; change both.
 - Package names use the scope in `packages/dev-config/keel.json`. Export entries list `keel-source` first, and
   `publishConfig.exports` repeats them without it. Each package `tsconfig.json` sets
-  `customConditions: ["keel-source"]`.
+  `customConditions: ["keel-source"]`. A package with a neutral root keeps it neutral through its own
+  `.oxlintrc.json`; the layout is in `packages/dev-config/README.md`.
 - Tests: `test/*.test.ts` (unit) and `test/*.contract.test.ts` (contract) under each package, run by the root
   Vitest config; `scripts/*.test.ts` run under `node --test`. Point `TMPDIR` at a scratch folder for long runs.
 - Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`. Add a changeset (`pnpm exec changeset`) for

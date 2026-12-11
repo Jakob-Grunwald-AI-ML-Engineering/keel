@@ -4,8 +4,9 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Status: **designed; the workspace is set up and the packages are built in waves**, tracked in
-[issues](../../issues). Nothing is published yet.
+Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Built so far:
+`dev-config` (presets), `result` (the error model) and `contract-kit` (the conformance-kit form), under
+[packages/](packages/). Nothing is published yet.
 
 ## Where to start
 
@@ -17,9 +18,11 @@ Status: **designed; the workspace is set up and the packages are built in waves*
 
 ## What is in it
 
+The domains below are designed; the toolkit platform's first three packages are built.
+
 | Domain | Provides |
 |---|---|
-| Toolkit platform | Presets, error model, shared seams, guards, CI gates |
+| Toolkit platform | Presets, error model, conformance kits, shared seams, guards, CI gates |
 | Agent runtime | One session contract with backends for Claude Code, the Agent SDK, Codex and the Messages API |
 | Design foundation | Tokens, motion, icons, primitive contracts, themes, web and native renderers |
 | Application surface | Chat state and chat UI, app shell, installable-app support |
@@ -58,7 +61,9 @@ pnpm add --save-exact @keel-kit/dev-config
 
 ### Linking a local checkout
 
-To try unreleased changes, build the checkout, then link the package from your project:
+To try unreleased changes, build the checkout, then link the package from your project. For a one-off trial
+without touching your project's files, run `pnpm pack` in the package folder after the build and add the
+tarball instead.
 
 ```sh
 pnpm --dir <path-to-keel> install
