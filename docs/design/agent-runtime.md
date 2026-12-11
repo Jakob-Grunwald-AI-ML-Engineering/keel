@@ -444,4 +444,4 @@ Event types: the 13 agent arms have bare names and are registered first, in agen
 
 ## Open decisions
 
-None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later depends on the registry decision, which this domain does not own.
+None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later waits on keel's release workflow, which this domain does not own.

@@ -1,0 +1,131 @@
+name: ci
+
+# The required check is the aggregate job `gate`. No other job carries an `if:` and the triggers have no
+# path filters: a skipped job reports success, and a filtered workflow leaves a required check pending.
+on:
+  pull_request:
+    branches: [main]
+    # edited: a changed title or body is scanned again by the leak job.
+    types: [opened, synchronize, reopened, edited]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  # Runs on main fill the pnpm store cache in the default branch's scope, the only scope later
+  # pull-request runs can restore from.
+  push:
+    branches: [main]
+
+# A newer run of the same pull request cancels the older one. Merge-queue and main runs each get their own
+# group, so they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The changeset step compares HEAD with its first parent.
+          fetch-depth: 2
+          persist-credentials: false
+      # Reads devEngines.packageManager from package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Reads devEngines.runtime from package.json.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: pnpm check
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: pnpm check
+      # On a pull request HEAD is the merge commit, in the queue the squash commit; HEAD^1 is the base.
+      - name: changeset status
+        run: pnpm exec changeset status --since=HEAD^1 --output="$RUNNER_TEMP/changesets.json"
+
+  # Tests on the default engines floor. Without --no-runtime pnpm downloads the pinned development Node and
+  # runs every script on it; without pnpm_config_node_version it checks engines against that pin.
+  floor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      pnpm_config_node_version: 22.18.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.pnpm_config_node_version }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --no-runtime
+      - name: scripts run on the floor
+        run: |
+          actual="$(pnpm exec node --version)"
+          echo "pnpm scripts run on Node ${actual}"
+          test "${actual}" = "v${pnpm_config_node_version}"
+      - name: pnpm test
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: pnpm test
+      - run: pnpm test:scripts
+
+  # Checkout and the scanner only: no install and no other code from the pull request runs here. The
+  # scanner comes from the base ref, so a pull request cannot change the code that reads the secret.
+  leak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit messages from the base to the head are scanned.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: leak scan
+        env:
+          KEEL_LEAK_TERMS: ${{ secrets.KEEL_LEAK_TERMS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          scanner="${RUNNER_TEMP}/leak-base/leak-scan.ts"
+          mkdir -p "${RUNNER_TEMP}/leak-base"
+          if git cat-file -e "${BASE_SHA}:scripts/leak-scan.ts" 2>/dev/null; then
+            git show "${BASE_SHA}:scripts/leak-scan.ts" > "${scanner}"
+            echo "leak scan: the scanner from the base ref runs"
+          else
+            cp scripts/leak-scan.ts "${scanner}"
+            echo "leak scan: the base ref has no scanner, the head copy runs"
+          fi
+          args=(--root "${GITHUB_WORKSPACE}")
+          # Fork pull requests receive no secrets: they get the generic rules. Every other run needs the terms.
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ] && [ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" ]; then
+            args+=(--terms-optional)
+          fi
+          node "${scanner}" "${args[@]}"
+
+  gate:
+    needs: [check, floor, leak]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          if ! jq -e 'to_entries | all(.value.result == "success")' <<< "${NEEDS}" > /dev/null; then
+            jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+            exit 1
+          fi

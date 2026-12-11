@@ -1,0 +1,42 @@
+{
+  "name": "keel-workspace",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.14.0",
+      "onFail": "download"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "11.28.2",
+      "onFail": "error"
+    }
+  },
+  "scripts": {
+    "check": "pnpm dedupe --check && pnpm check:workspace && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm test:scripts && pnpm build",
+    "check:workspace": "node scripts/check-workspace.ts",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --parallel --if-present run typecheck",
+    "lint": "oxlint --deny-warnings",
+    "format": "biome check --write .",
+    "format:check": "biome ci .",
+    "test": "vitest run",
+    "test:scripts": "node --test scripts/*.test.ts",
+    "build": "pnpm -r --parallel --if-present run build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -24,17 +24,17 @@ A package's layer is at least the highest layer that any of its subpaths imports
 
 **Conformance kits.** Every seam contract is a contract-kit `Contract<S>`. A seam-owning package exports `<seam>Contract` and a thin `describe<Seam>Conformance(make, api)` from `./testing`, and puts its fakes in `./testing/<seam>`. A wrapper takes `(make, api, o?)` in that order. Composing owners' fakes into one instance is allowed and is not defining a fake. A suite that needs a browser, a device or a real engine may accept `vitestApi` only.
 
-**Naming.** Package names are kebab-case and unique across keel, under one npm scope that is configured once in dev-config. That scope is the only publisher identity allowed. No project, client, machine or person name may appear in a package name, in code, schemas, defaults or fixtures; guards' leak rule enforces this.
+**Naming.** Package names are kebab-case and unique across keel, under one npm scope, `@keel-kit`, that is configured once in dev-config (`keel.json`); the workspace check fails on a package name outside it. That scope is the only publisher identity allowed. No project, client, machine or person name may appear in a package name, in code, schemas, defaults or fixtures; guards' leak rule enforces this.
 
 **Machine paths.** Machine paths come from `base/paths`. Each package writes only under `<root>/<package or CLI name>/`. Credentials, sessions, locks and leases go under state, never under cache. Directories are created 0700 and secret files 0600, written by temp file plus rename.
 
 **Schemas and releases.**
 - zod 4 is a peer dependency and validates every boundary: wire, file, env, recipe and CLI JSON.
-- Packages ship compiled ESM with `.d.ts` and declaration maps, and version independently.
+- Packages ship compiled ESM with `.d.ts` and declaration maps, and version independently. `files` lists `dist` and `src`, so the maps resolve to the shipped source.
 - result, base, log and zod are caret peers inside keel and exact pins in apps.
 - The default engines floor is `>=22.18.0`. A package that needs a newer API raises its own floor: auth (argon2 in node:crypto), sqlite-kit, event-log-sqlite and one browser subpath (node:sqlite).
 - CI runs a test leg on each declared floor and on the development pin (Node 26.14.0, TypeScript 7.0.2, pnpm 11.28.2).
-- Inside the keel workspace only, exports carry the `keel-source` condition pointing at `src/*.ts`. `publishConfig.exports` removes that condition from every tarball.
+- Inside the keel workspace only, exports carry the `keel-source` condition pointing at `src/*.ts`, as the first key of every export entry: with `types` first, tsc reads a stale `dist`. The condition is switched on in exactly two places: each package's `tsconfig.json` (`customConditions`) and the root `vitest.config.ts` (`ssr.resolve.conditions`, listed with Vite's defaults because the option replaces them, and inline projects with `extends: true`). The presets stay condition-free. pnpm replaces `exports` wholesale with `publishConfig.exports` when packing, so `publishConfig.exports` is a full copy of the map without the condition, and the workspace check asserts that it equals `exports` minus `keel-source`, subpath for subpath.
 
 **Tests.** Tests live in `test/` and the file suffix selects the Vitest project: `*.test.ts`, `*.contract.test.ts` or `*.db.test.ts`. Fixed sleeps and wall-clock bounds are banned. There are no end-to-end suites.
 
@@ -68,17 +68,23 @@ A package's layer is at least the highest layer that any of its subpaths imports
                            // rewriteRelativeImportExtensions; no customConditions
 "./tsconfig/node-app.json" // nodenext + allowImportingTsExtensions, noEmit (Node type stripping)
 "./tsconfig/app.json"      // preserve + bundler, noEmit (Vite front ends)
-"./tsconfig/neutral.json"  // lib ES2024+DOM types for fetch/URL/AbortSignal, types: []
-"./oxlint.json"            // categories correctness=error, suspicious=warn; type-aware promise rules,
-                           // no-explicit-any, no-default-export (except *.config.ts), ^_ ignore patterns
+"./tsconfig/neutral.json"  // lib ES2024+DOM (TypeScript 7 declares AbortSignal only in DOM), types: [];
+                           // oxlint-neutral keeps DOM globals out of the code
+"./oxlint.json"            // categories correctness=error, suspicious=warn; typeAware on with the promise rules,
+                           // no-explicit-any, no-default-export (except *.config.ts), ^_ ignore patterns.
+                           // oxlint's JSON extends takes a path, not a package specifier:
+                           // "./node_modules/@keel-kit/dev-config/oxlint.json"
 "./oxlint-neutral.json"    // + bans node:* imports and platform globals (the only no-platform-globals rule)
-"./biome.json"             // formatter only: 2 spaces, lineWidth 100, double quotes, organizeImports
+"./biome.json"             // formatter only: 2 spaces, lineWidth 100, double quotes, organizeImports;
+                           // Markdown left as written; "root": false, extended by package specifier
 "./renovate.json"          // preset for self-run Renovate: catalog, exact pins, SHA-pinned actions
 "./pnpm-settings.yaml"     // engineStrict, saveExact, minimumReleaseAge 1440 with the keel scope excluded,
-                           // trustPolicy no-downgrade, allowBuilds deny-by-default (reason per entry)
-"./keel.json"              // { "scope": "@<scope>" }  set once, when the registry decision lands
+                           // trustPolicy no-downgrade, allowBuilds deny-by-default (boolean values, reason
+                           // as a trailing comment). A template: pnpm has no include, so each workspace copies
+                           // the block into pnpm-workspace.yaml and a check fails on drift
+"./keel.json"              // { "scope": "@keel-kit" }
 ```
-- **Depends on**: peers `typescript` 7.0.x, `oxlint`, `oxlint-tsgolint` and `@biomejs/biome`, at exact versions from keel's catalog. **Injected seams**: none. Consumers add DOM lib, jsx and paths locally, and the presets never name a project path or an export condition. **Conformance kit**: `test/presets.test.ts` compiles and lints fixtures and checks three outcomes: an enum fails under erasableSyntaxOnly; an extensionless relative import fails under node-app.json but passes under app.json; and `node:fs` or `document` fails under oxlint-neutral.
+- **Depends on**: peers `typescript` 7.0.x for the tsconfig presets, and `oxlint`, `oxlint-tsgolint` and `@biomejs/biome` as optional peers for the lint and format presets, with caret ranges from keel's `peers` catalog. Type-aware lint does not use the installed `typescript`: `oxlint-tsgolint` bundles its own compiler. **Injected seams**: none. Consumers add DOM lib, jsx and paths locally, and the presets never name a project path or an export condition. **Conformance kit**: `test/presets.test.ts` compiles and lints fixtures and checks three outcomes: an enum fails under erasableSyntaxOnly; an extensionless relative import fails under node-app.json but passes under app.json; and `node:fs` or `document` fails under oxlint-neutral. A fourth fixture proves type-aware lint is on: a floating promise across a `keel-source` import must be reported, because without type information the rule passes silently. `test/pnpm-settings.test.ts` fails when keel's `pnpm-workspace.yaml` drifts from the template or an `allowBuilds` entry lacks a boolean or a reason; consumer-check carries the same check to consumers.
 - **Lineage**:
   - nestfinder `tsconfig.base.json`: keeps the strict core. It is split into lib, node-app and app presets, gains erasableSyntaxOnly, and drops customConditions.
   - The platform repository's server launchers: their nodenext type-stripping setup becomes node-app.json.
@@ -298,6 +304,11 @@ export const nulByteRule: Rule;
 // bin: keel-guard [--config guard.config.ts] [--tarballs <dir>] [--commits <range>]
 ```
 - **Depends on**: result and `@babel/parser`. **Injected seams**: the terms source (env var, untracked file, or committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
+- **Leak contract**: until guards exists, `scripts/leak-scan.ts` implements `./leak` with plain `node` and no dependencies, and guards keeps its contract:
+  - `KEEL_LEAK_TERMS` is one base64 line of UTF-8: `keel-leak-terms/1`, then one term per line as `b <brand>` (case-insensitive substring), `v <vocabulary>` (token prefix after normalisation) or `t <token>` (whole token, the only class allowed under the minimum length of 4), then `end <n>`. A malformed value fails closed. Only `--terms-optional` (fork pull requests, which receive no secrets) lets an absent value fall back to the generic rules.
+  - It scans tracked paths and contents (the lockfile with its integrity hashes blanked), the commit messages of a range, and a pull request's title, body and branch. The generic rules (home paths, emails, private keys, credentials) always run, and every run plants one offender per loaded term in memory first.
+  - A file counts as binary only when it is not valid UTF-8, or holds more than 16 NULs and more than 1 percent NULs; brand terms are still searched in its raw bytes, and a stray NUL in a text file is its own finding.
+  - A finding prints location, line and rule class, never the matched text. A path that itself matches prints as `path#N`, its position in git's listing. Exit 0 is clean, 1 a hit, 2 misconfigured or a failed scan.
 - **Lineage**:
   - nestfinder `scripts/guards/leak-guard.ts`, `dist-guard.ts`, `leak-guard.test.ts`: keeps injected terms, brand terms as substrings, vocabulary as token prefixes, the leak-ok marker and scanning build output. It fixes two problems: a NUL in the first 8 KB used to skip the file (line 164), and EXEMPT_PREFIXES and the import rules were hardcoded (the import rules move to oxlint). Brand terms are injected (an env var or an untracked file), the guard fails closed without them, and it adds tarball and commit-message scans.
   - mobile-code `test-support/test/timing-scan.ts`, `timing-waits.ledger.ts`, `owners-scan.ts`, `canonical-owners.ledger.ts`, `scripts/check-no-nul-bytes.mjs`: keeps the @babel/parser AST scan, the shrink-only ledger, the closed reasons, the draining issue per row, plants and comment blanking. Two engine clones and a script become one engine.
@@ -328,7 +339,7 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;
 export function checkConsumer(root: string): Promise<readonly CheckFinding[]>;
 // exact-pins: result, base, log, zod and every scoped package exact; no link:, file: or override for a listed scope
 // node-pins: .node-version, engines and Dockerfile FROM node:<v> agree; image-pins: one non-empty digest per pattern
-// deploy-preconditions: a caller of k3s-publish requires node-gate's 'gate' and 'up-to-date' jobs, with no needed job behind an if:
+// deploy-preconditions: a caller of k3s-publish lands through a squash merge queue whose required check is node-gate's 'gate', with no needed job behind an if:
 // link-state: .keel/link-state.json present (a keel-link left behind) fails
 // bins: keel-check | keel-link <keel-dir> <pkg...> | keel-unlink
 ```
@@ -345,7 +356,7 @@ export function checkConsumer(root: string): Promise<readonly CheckFinding[]>;
 
 ### toolkit-check
 
-- **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `keel/tools` and is never published. It owns the schema of the `keel` package.json field and checks every package against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`).
+- **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `keel/tools` and is never published. It owns the schema of the `keel` package.json field and checks every package against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, purpose, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`). `only` names the subpaths or artifacts a dependency is limited to; `optional` marks an optional, lazily loaded edge. Until toolkit-check exists, `scripts/check-workspace.ts` asserts packed exports, condition order, the condition in every package tsconfig, the scope in package names and the fixed groups.
 - **Public surface**:
 ```ts
 export const LAYERS = ["foundation", "core", "adapter", "kit", "surface", "tooling"] as const;
@@ -484,23 +495,28 @@ inputs:
   guards:            true  # keel-guard + keel-check + pnpm dedupe --check
   runs-on: '"ubuntu-24.04"';  timeout-minutes: 15
 secrets: { leak-terms: { required: false } }   # exported as KEEL_LEAK_TERMS; passed explicitly, never inherit
-# jobs: up-to-date (PR behind_by must be 0) | check | floor | image-smoke | gate (needs all; if: always() only here)
+# triggers: pull_request, merge_group, push to main (the push run fills the pnpm cache)
+# jobs: check | floor | image-smoke | gate (needs all; if: always() only here)
 
 # uv-gate.yml: working-directory, steps "ruff-check ruff-format pytest" (ty opt-in), postgres-*, runs-on;
 #   uv sync --locked; Python from .python-version; aggregate job 'gate'
 # renovate.yml: scheduled, self-run Renovate with dev-config/renovate.json; no hosted app reads the repositories
 # release.yml (keel only): changesets version PR -> build -> pack -> check:toolkit (packed) ->
 #   keel-guard --tarballs -> publish with provenance (OIDC, no token) -> tag <pkg>@<v>; workflows@<v>;
-#   PR label 'snapshot' -> pr-<N> dist-tag. Publishing is enabled only once the registry decision is made.
+#   PR label 'snapshot' -> pr-<N> dist-tag. Publishing starts with this workflow.
 ```
 - **Depends on**: dev-config, guards, consumer-check, and toolkit-check (release.yml only). **Injected seams**: the caller's package.json scripts and pyproject, explicitly passed secrets, and runner labels (usually `vars.CI_RUNS_ON`). **Conformance kit**: keel's own `ci.yml` calls node-gate through a local path with every input set, including a floor leg, a fixture shell script, a Dockerfile and a fixture migration for squawk. A fixture Python project calls uv-gate with Postgres. action-pins runs over all of these files.
+- **keel's gate until node-gate exists**: `.github/workflows/ci.yml` has the jobs `check`, `floor`, `leak` and `gate`, actions pinned by commit SHA, `permissions: contents: read`, checkouts without persisted credentials, and Node and pnpm read from `devEngines` in `package.json`.
+  - `check` runs `pnpm install --frozen-lockfile`, `pnpm check`, then `changeset status --since=HEAD^1` on a `fetch-depth: 2` checkout. HEAD is the pull request's merge commit or the queue's squash commit, so its first parent is the base; a depth-1 checkout fails with the same exit code as a missing changeset.
+  - `floor` runs on Node 22.18.0 with `pnpm_config_node_version=22.18.0` and `pnpm install --frozen-lockfile --no-runtime`, and fails unless pnpm's scripts report that version. Without `--no-runtime` pnpm downloads the development pin and runs every script on it; without the variable it checks engines against the pin.
+  - `leak` installs nothing: it runs the scanner from the base ref (the head copy when the base has none) with the secret passed to that one step. Fork pull requests run it with `--terms-optional`; same-repository pull requests, queue runs and pushes require the terms.
 - **Lineage**:
   - nestfinder `.github/workflows/ci.yml`: keeps the digest-pinned pgvector service, role URLs, the max_connections restart, db setup scripts, `bash -n`, `*.test.sh`, the smoke target and `vars.CI_RUNS_ON` with its fallback. All of these become inputs.
   - mobile-code `.github/workflows/test.yaml`: keeps the rule against job-level `if:` (a skipped job blocks the PR under an unexpanded name) and image smoke builds.
 - **Not included**:
   - Duration sharding and the CI failure summary: they stay in mobile-code until a second consumer appears.
   - npm support in node-gate: consumers use pnpm.
-  - A default merge_group trigger: unavailable for personal-owner repositories.
+  - An `up-to-date` job: repositories land through a squash merge queue, which lands exactly the commit it tested.
   - A Python library: Python is shared by git tag plus subdirectory once a second consumer exists, and uv-gate is the only Python piece.
 
 ### test-gate
@@ -559,7 +575,7 @@ outputs: { artifact-ref, digests }
 #   kubeconform -strict -kubernetes-version <from K3S_VERSION> -schema-location infra/k3s/schemas ->
 #   flux push artifact; flux tag <channel>; step summary
 # caller contract: push-only workflow; permissions {contents: read, packages: write};
-#   per-ref concurrency, no cancel-in-progress; branch protection requires node-gate 'gate' + up-to-date
+#   per-ref concurrency, no cancel-in-progress; a squash merge queue requires node-gate 'gate'
 ```
 - **Depends on**: ci-workflows (the caller contract), the env SecretManifest JSON, the pg-kit rolesManifest JSON, and in the platform repository: `infra/k3s/versions.env` (with KUSTOMIZE_VERSION and KUBECONFORM_VERSION added), `infra/k3s/schemas` (generated from the pinned ESO, CNPG and cert-manager versions) and `infra/k3s/apps/<app>.yaml`. **Injected seams**: the caller's images, overlay, channel, source-ref, tag mode, cache backend, runner and the two manifests. **Conformance kit**: a fixture app in the platform repository with two images, an overlay that references a parent directory, a SecretManifest and a RoleSpec list. It publishes to a throwaway artifact with no channel and a different source-ref whenever the workflow changes, so the naming, render, pin-count, load-restrictor and CRD validation paths all run for real.
 - **Lineage**:
@@ -570,7 +586,7 @@ outputs: { artifact-ref, digests }
 - **Not included**:
   - A shared kustomize component: per-app manifests differ too much.
   - Repositories under another owner: not supported.
-  - Re-testing during deploy: the up-to-date precondition makes it redundant.
+  - Re-testing during deploy: the merge queue precondition makes it redundant.
   - The Litestream freeze and restore rollout: not built until a production SQLite consumer exists.
 
 ## Vocabulary shared with other domains
@@ -595,7 +611,7 @@ This domain defines the following, and every other domain imports it from here.
 - **Names**:
   - Environment: `KEEL_LEAK_TERMS`, `KEEL_TEST_GATE`, `KEEL_SNAPSHOT_UPDATE`, and `KEEL_CONFIG_HOME`, `KEEL_STATE_HOME`, `KEEL_CACHE_HOME`.
   - Export condition: `keel-source`.
-  - CI jobs: `gate` and `up-to-date`.
+  - CI job: `gate`.
   - Deploy naming: `sha-<S>` images and `sha-<S12>[-<M12>]-<channel|none>` artifacts.
 
 This domain imports the following.
@@ -611,28 +627,21 @@ This domain imports the following.
 
 1. **TypeScript 7 library preset**: run tsc 7.0.2 over one lib.json package with isolatedDeclarations, rewriteRelativeImportExtensions and declarationMap, then `pnpm pack`. Check that `publishConfig.exports` replaced exports with no `keel-source` entry, and that dist runs on plain Node 22.18 and 26.14. If any flag is unsupported, lib.json drops it, and api-diff falls back to diffing emitted `.d.ts` without isolatedDeclarations.
 2. **pnpm 11 link**: run `pnpm link` in a scratch consumer and record which committed files change. If it edits `pnpm-workspace.yaml` or the lockfile, keel-link snapshots and restores them, and link-state stays the backstop.
-3. **Lint and format presets**: time oxlint plus tsgolint type-aware rules on keel. Confirm the oxlint-neutral bans fire on `node:fs` and `document`. Confirm Biome 2 extends `dev-config/biome.json` from a package export. If Biome cannot, consumers copy a three-line config that test/presets checks.
+3. **Lint and format presets**: time oxlint plus tsgolint type-aware rules on keel. Confirm the oxlint-neutral bans fire on `node:fs` and `document`. Biome 2 extends `@keel-kit/dev-config/biome.json` by package specifier when the preset carries `"root": false`; oxlint's JSON `extends` takes a path only, so consumers extend it through `node_modules`.
 4. **file-lock progress evidence**: on APFS, on a container volume and on a network home directory, check that the holder file's mtime moves on heartbeat and is visible to a second process within 1 s. If mtime proves unreliable on any of them, the holder record gains a `heartbeatAt` field rewritten by rename.
 5. **test-gate**: run keel-test-gate from three worktrees and one separate clone of a repository at once, and record lock waits, workers and wall time against ungated runs. SIGKILL the wrapper and confirm the child keeps the lock until it exits. Restart a process with the same pid and a new instanceId and confirm it reclaims.
 6. **node-gate on nestfinder**: call node-gate from a nestfinder branch with five role URLs, `max_connections=200`, db-setup and squawk. Confirm that the ALTER SYSTEM restart works in a service container and that `test:db` passes as it does today.
 7. **k3s-publish end to end**: run it from the site repository, then galley with a SecretManifest and RoleSpec list. Confirm the token can push, that kubeconform passes on the rendered ExternalSecret and CNPG roles, and that Flux picks up the tag. Record the push-to-Ready time against the 212 s baseline.
-8. **Registry, once decided**:
+8. **Registry**:
    - Publish a scratch package normally and as a `pr-N` snapshot with provenance.
    - Confirm that `trustPolicy: no-downgrade` installs both.
    - Confirm that pnpm 11.28.2 honours `minimumReleaseAgeExclude` for the scope, and record what npm does.
    - Confirm installs work without credentials in a Docker build and in a fresh plugin cache.
 9. **History leak scan**: run the leak scanner over the full keel history, commit messages included, before any visibility change.
 
-## Open decisions
+## Decided: registry, visibility, license and npm scope
 
-**Registry, repository visibility, license and npm scope.** No wave-1 package publishes until this is decided.
-- **Option 1**: public npm, with a public keel repository under MIT after a full-history leak scan. The scope is set once in `dev-config/keel.json`.
-- **Option 2**: GitHub Packages, private, with vendored sha-stamped bundles for tokenless consumers. In that case drive-cli's release builds the `vendor/keel/<pkg>` layout and `tools/vendor.mjs`.
-- **Option 3**: public npm packages from a private repository. This gives no provenance, and the workflows are callable only from the same owner.
-
-**Recommendation: option 1.**
-- It is the only option that installs without credentials for plugins, Docker builds, other repositories and fresh machines.
-- It gives `trustPolicy` real provenance to check.
-- It removes the vendoring tool.
-- The cost is that the leak scan of packed tarballs, CHANGELOGs and commit messages becomes the hard release gate, because a leaked word cannot be fully unpublished after 72 hours.
-- Choose the scope name at the same time, because it is the only publisher identity allowed in packages.
+- keel publishes to public npm from this public MIT repository, under the scope `@keel-kit`, set once in `dev-config/keel.json`.
+- It installs without credentials for plugins, Docker builds, other repositories and fresh machines, and gives `trustPolicy` real provenance to check. No vendoring tool is needed.
+- The leak scan of packed tarballs, CHANGELOGs and commit messages is the hard release gate, because a leaked word cannot be fully unpublished after 72 hours.
+- Nothing publishes until keel's release workflow (`ci-workflows`) exists.

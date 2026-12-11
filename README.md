@@ -4,8 +4,8 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Status: **designed, not built.** The design is complete; the packages are built in waves, tracked in
-[issues](../../issues).
+Status: **designed; the workspace is set up and the packages are built in waves**, tracked in
+[issues](../../issues). Nothing is published yet.
 
 ## Where to start
 
@@ -13,7 +13,7 @@ Status: **designed, not built.** The design is complete; the packages are built 
 |---|---|
 | The map: rules, domains, build order, decisions | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | One package's design: purpose, public surface, dependencies, test kit | its domain document under [docs/design/](docs/design/) |
-| Names, layers and dependencies as data | [docs/design/package-map.json](docs/design/package-map.json) |
+| Names, layers and dependencies as data | [keel-map.json](keel-map.json) |
 
 ## What is in it
 
@@ -44,8 +44,71 @@ Status: **designed, not built.** The design is complete; the packages are built 
 
 ## Stack
 
-TypeScript, pnpm workspaces, Changesets. ESM packages with type declarations. Not set up yet; the first issue
-does that.
+TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
+declarations and live under `packages/`.
+
+## Using a keel package
+
+Available once keel's packages are published. Every package is published under the npm scope `@keel-kit`.
+Applications pin exact versions:
+
+```sh
+pnpm add --save-exact @keel-kit/dev-config
+```
+
+### Linking a local checkout
+
+To try unreleased changes, build the checkout, then link the package from your project:
+
+```sh
+pnpm --dir <path-to-keel> install
+pnpm --dir <path-to-keel> build
+pnpm link <path-to-keel>/packages/<name>
+```
+
+`pnpm link` edits three committed files in your project: `package.json` (a `link:` dependency),
+`pnpm-lock.yaml`, and `pnpm-workspace.yaml` (an `overrides` entry; the file is created if it did not exist).
+`pnpm unlink` reverts them, but rewrites the formatting of an existing `pnpm-workspace.yaml`. To restore the
+files exactly, commit before linking and afterwards run:
+
+```sh
+git restore package.json pnpm-lock.yaml pnpm-workspace.yaml   # or delete pnpm-workspace.yaml if linking created it
+pnpm install
+```
+
+Never commit a link.
+
+## Working on keel
+
+The development toolchain has one owner: `devEngines` in the root `package.json` pins Node 26.14.0 and pnpm
+11.28.2. pnpm downloads that Node and runs every script on it; there is no `.node-version` and no `.npmrc`. Any
+Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0`, and CI tests that floor too.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check            # the whole gate, in order:
+pnpm dedupe --check   #   lockfile is deduplicated
+pnpm check:workspace  #   packed exports, condition order, source condition, scope, fixed groups
+pnpm typecheck        #   tsc over scripts and every package
+pnpm lint             #   oxlint with type-aware rules, warnings fail
+pnpm format:check     #   biome ci; `pnpm format` writes the fixes
+pnpm test             #   vitest: unit (*.test.ts) and contract (*.contract.test.ts) projects
+pnpm test:scripts     #   node:test over scripts/*.test.ts
+pnpm build            #   tsc per package into dist
+pnpm exec changeset   # add a changeset for every change to files that ship
+```
+
+CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with
+the tests on the Node 22.18.0 floor, a changeset check and a leak scan; the required check is `gate`. The leak
+scan runs locally with the generic rules only:
+
+```sh
+node scripts/leak-scan.ts --terms-optional
+```
+
+Inside the workspace, packages resolve each other's TypeScript sources through the `keel-source` export
+condition, so nothing needs building before a typecheck or a test. Every dependency version comes from the
+catalog in `pnpm-workspace.yaml`.
 
 ## License
 

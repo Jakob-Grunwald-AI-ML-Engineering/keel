@@ -1,0 +1,34 @@
+import { defineConfig } from "vitest/config";
+
+// keel-source resolves workspace packages to their TypeScript sources. Setting
+// ssr.resolve.conditions replaces Vite's defaults, so they are listed after it.
+export default defineConfig({
+  ssr: {
+    resolve: { conditions: ["keel-source", "module", "node", "development|production"] },
+  },
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          include: ["packages/*/test/**/*.test.ts"],
+          exclude: [
+            "**/*.contract.test.ts",
+            "**/*.db.test.ts",
+            "**/node_modules/**",
+            "**/fixtures/**",
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "contract",
+          include: ["packages/*/test/**/*.contract.test.ts"],
+          exclude: ["**/node_modules/**", "**/fixtures/**"],
+        },
+      },
+    ],
+  },
+});

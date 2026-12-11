@@ -252,7 +252,7 @@ drive harness setup | run NAME 'SCRIPT' | calibrate | analyze clock|track|fit
 - **Not included**:
   - A sleep verb.
   - Permission rules: those are plugin configuration.
-  - The vendored layout and `tools/vendor.mjs`: built only if the registry decision picks a private registry.
+  - The vendored layout and `tools/vendor.mjs`: keel publishes to public npm, so no vendored layout is needed.
 
 Live UAT uses drive sessions. In the desktop app the preview tools stay first for the project's own server, and the Playwright MCP stays installed for one release cycle. If the `drive run` recorder cannot see pages a Python client creates, the report says it covers only the CLI's own pages, and keel_drive.py gains a `record(page)` helper.
 
@@ -391,10 +391,8 @@ Every keel release pins one playwright-core version for all browser-using bundle
 ## Decisions
 
 - **Consent before controlling a physical iPhone or Android device** is a line in the chat: the agent says which device it will use and for what, then runs `drive claim` itself. No permission rule enforces it. The lease stays as coordination: exclusive use, expiry and handback between sessions. A background agent without a lease still exits 10.
+- **Registry.** keel publishes to public npm under `@keel-kit`, so plugins and plugin-built products install drive-cli and browser without a token, and no vendoring tool is built.
 
 ## Open decisions
 
-- **Registry, repository visibility and npm scope.**
-   - Options: (a) public npm with a public MIT repository after a full-history leak scan; (b) GitHub Packages, private, with vendored sha-stamped bundles under `vendor/keel/<pkg>/` for tokenless consumers, built by `tools/vendor.mjs` as part of drive-cli's release; (c) public npm from a private repository.
-   - Recommendation: (a). Plugins and plugin-built products then install drive-cli and browser from npm without a token, and the vendoring tool is never built.
-   - This blocks drive-cli's distribution and the first publish.
+None for this domain.

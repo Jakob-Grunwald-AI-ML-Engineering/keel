@@ -1,0 +1,94 @@
+# @keel-kit/dev-config
+
+## Purpose
+
+The compiler, lint, format and update presets that every keel package and every project built on keel extends,
+the pnpm supply-chain settings they copy, and the one npm scope setting that keel's tools read. Files only, no
+code.
+
+## Install
+
+```sh
+pnpm add -D @keel-kit/dev-config typescript
+pnpm add -D oxlint oxlint-tsgolint @biomejs/biome   # for the lint and format presets
+```
+
+Pin exact versions in applications. Available once keel's packages are published.
+
+## API
+
+| Export | What it is |
+|---|---|
+| `./tsconfig/base.json` | Strict core: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `erasableSyntaxOnly`, `noImplicitReturns`; target and lib ES2024 |
+| `./tsconfig/lib.json` | Published libraries: `nodenext`, declarations with maps, `isolatedDeclarations`, `rewriteRelativeImportExtensions` |
+| `./tsconfig/node-app.json` | Node programs run by type stripping: `nodenext`, `allowImportingTsExtensions`, `noEmit` |
+| `./tsconfig/app.json` | Bundled front ends: `preserve` with `bundler` resolution, `noEmit` |
+| `./tsconfig/neutral.json` | Platform-neutral code: lib ES2024 plus DOM, `types: []` |
+| `./oxlint.json` | correctness as errors, suspicious as warnings, type-aware promise rules, `no-explicit-any`, no default exports outside `*.config.ts`, `^_` for intentionally unused names |
+| `./oxlint-neutral.json` | `./oxlint.json` plus bans on Node modules and on the `process`, `document`, `window` and `Buffer` globals |
+| `./biome.json` | Formatter only: 2 spaces, line width 100, double quotes, organised imports; Markdown is left as written |
+| `./renovate.json` | Self-run Renovate: exact pins, caret peer ranges widened on a new major, actions pinned by commit SHA, a one-day release age |
+| `./pnpm-settings.yaml` | Supply-chain settings for `pnpm-workspace.yaml` |
+| `./keel.json` | `{ "scope": "@keel-kit" }` |
+
+Extend them like this:
+
+```jsonc
+// tsconfig.json of a library
+{ "extends": ["@keel-kit/dev-config/tsconfig/lib.json", "@keel-kit/dev-config/tsconfig/neutral.json"] }
+
+// .oxlintrc.json
+{ "extends": ["./node_modules/@keel-kit/dev-config/oxlint.json"] }
+
+// biome.json
+{ "extends": ["@keel-kit/dev-config/biome.json"] }
+```
+
+Copy the block of `pnpm-settings.yaml` into `pnpm-workspace.yaml`. You may add entries to
+`minimumReleaseAgeExclude` and `allowBuilds`; every entry of the template stays.
+
+Run lint as `oxlint --deny-warnings` and the format check as `biome ci .`.
+
+## Seams
+
+None. The presets name no project path and no export condition; projects add DOM lib, `jsx`, `paths` and
+their own conditions locally.
+
+## Testing
+
+`test/presets.test.ts` compiles and lints fixtures: an enum fails under `erasableSyntaxOnly`; an extensionless
+relative import fails under `node-app.json` and passes under `app.json`; `node:fs` and `document` fail under
+`oxlint-neutral.json`; a floating promise behind a `keel-source` import is reported, which proves type-aware
+lint is on. `test/pnpm-settings.test.ts` fails when keel's `pnpm-workspace.yaml` drifts from the template or an
+`allowBuilds` entry has no boolean value or no reason.
+
+## Lessons
+
+- oxlint's JSON `extends` takes a path, not a package specifier: extend
+  `./node_modules/@keel-kit/dev-config/oxlint.json`. Ignore patterns in a preset are rooted at the preset, so
+  they belong in your own root config or `.gitignore`; without a `.gitignore` listing `node_modules`, oxlint
+  lints dependencies.
+- Biome extends the preset by package specifier. The preset carries `"root": false`, or Biome reports a nested
+  root configuration. Inside a workspace, Biome also applies the preset file as the configuration of its own
+  folder, so settings meant for every file, such as leaving Markdown alone, belong in the preset.
+- Type-aware rules need `options.typeAware`, which the preset sets. Without it the promise rules are skipped
+  and the run passes. oxlint exits 0 on warnings alone, so CI runs `--deny-warnings`.
+- Type-aware lint resolves imports through each package's own `tsconfig.json`. When workspace packages import
+  each other through a source condition, every package `tsconfig.json` must set it in `customConditions`, or
+  the rules go blind across packages without an error.
+- In every export entry the source condition comes first, before `types`. With `types` first, tsc reads a
+  stale `dist`.
+- Switch the source condition on where it is used, never in a preset: `customConditions` in each package
+  `tsconfig.json`, and `ssr.resolve.conditions` in the root Vitest config, listed together with Vite's
+  defaults (`module`, `node`, `development|production`) because the option replaces them. Projects defined
+  inline with `extends: true` inherit it; a `packages/*` projects glob does not.
+- TypeScript 7 declares `AbortSignal`, `fetch` and `URL` only in the DOM lib, so neutral code uses
+  `neutral.json`; `oxlint-neutral.json` keeps the DOM globals out of the code itself.
+- `pnpm pack` replaces `exports` wholesale with `publishConfig.exports`; it does not merge. A subpath missing
+  there disappears from the tarball.
+- A peer written as `catalog:` packs as an exact version. Peers use a named catalog of caret ranges
+  (`catalog:peers`).
+- pnpm has no include for settings, so the template is copied and checked. `allowBuilds` takes booleans only;
+  the reason is a trailing comment, which pnpm keeps when it rewrites the file.
+- `extends` of a package-exported preset resolves from the tsconfig file's own folder, so every folder that
+  extends a preset needs dev-config as its own dependency.

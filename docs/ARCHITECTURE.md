@@ -18,7 +18,7 @@ The first app built on keel is galley, a private assistant app.
 ## Design rules
 
 - **One owner per fact.** A concept is defined in exactly one package and imported everywhere else. The package
-  map in [`design/package-map.json`](design/package-map.json) is the source of truth for names, layers and
+  map in [`keel-map.json`](../keel-map.json) at the repository root is the source of truth for names, layers and
   dependencies.
 - **Brand-free.** No project, client, machine or personal names in package names, code, schemas, defaults or
   fixtures. Projects pass them in. A leak guard enforces this. Design documents may name source projects as
@@ -84,12 +84,12 @@ dependencies do not constrain a package's wave.
 | Auth | keel's own packages, not better-auth |
 | Router for the app shell | keel's own navigator |
 | Locales | English and German for keel's own message namespaces |
+| Registry and visibility | Public npm, published from this public MIT repository, under the scope `@keel-kit`. Nothing publishes until keel's release workflow exists |
 
 ## Open decisions
 
 | Decision | Options | Waits on it |
 |---|---|---|
-| Registry and visibility | Public npm with a public MIT repository after a leak scan; private GitHub Packages with vendored bundles for consumers without a registry token; public packages from a private repository | First publish of wave 1; how `drive-cli` is distributed |
 | Languages of the first app | Each extra language is one translation pack per namespace | `copy` translation packs |
 
 ## Measurements before choices are final
@@ -124,8 +124,6 @@ Small items that are still open. Each belongs to the issue that builds the packa
   use in `base` and `event-log`; say what the wire-compatibility test checks on a first release.
 - `event-log`: give `EventLog` the write method `createSink` needs; define `ReaderInput` and `ReaderState`;
   export the built-in `log.` registry; state what `prune` does and what `Head.size` counts.
-- Package map: `toolkit-check` expects `keel-map.json` at the repository root with structured dependency
-  entries. Convert `docs/design/package-map.json` when the workspace is set up.
 - `http-guard`, `lifecycle` and `pg-kit`: a few failure types used in `Result` positions are not yet declared
   as failure sets.
 - `agent-claude-cli`: the fixture recorder must not ship in the published probe subpath; it belongs with the

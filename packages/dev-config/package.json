@@ -1,0 +1,78 @@
+{
+  "name": "@keel-kit/dev-config",
+  "version": "0.0.0",
+  "description": "Shared compiler, lint, format and update presets, the pnpm supply-chain template and the npm scope setting.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "tsconfig",
+    "oxlint.json",
+    "oxlint-neutral.json",
+    "biome.json",
+    "renovate.json",
+    "pnpm-settings.yaml",
+    "keel.json"
+  ],
+  "exports": {
+    "./tsconfig/base.json": "./tsconfig/base.json",
+    "./tsconfig/lib.json": "./tsconfig/lib.json",
+    "./tsconfig/node-app.json": "./tsconfig/node-app.json",
+    "./tsconfig/app.json": "./tsconfig/app.json",
+    "./tsconfig/neutral.json": "./tsconfig/neutral.json",
+    "./oxlint.json": "./oxlint.json",
+    "./oxlint-neutral.json": "./oxlint-neutral.json",
+    "./biome.json": "./biome.json",
+    "./renovate.json": "./renovate.json",
+    "./pnpm-settings.yaml": "./pnpm-settings.yaml",
+    "./keel.json": "./keel.json",
+    "./package.json": "./package.json"
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      "./tsconfig/base.json": "node",
+      "./tsconfig/lib.json": "node",
+      "./tsconfig/node-app.json": "node",
+      "./tsconfig/app.json": "node",
+      "./tsconfig/neutral.json": "node",
+      "./oxlint.json": "node",
+      "./oxlint-neutral.json": "node",
+      "./biome.json": "node",
+      "./renovate.json": "node",
+      "./pnpm-settings.yaml": "node",
+      "./keel.json": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@biomejs/biome": "catalog:peers",
+    "oxlint": "catalog:peers",
+    "oxlint-tsgolint": "catalog:peers",
+    "typescript": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@biomejs/biome": {
+      "optional": true
+    },
+    "oxlint": {
+      "optional": true
+    },
+    "oxlint-tsgolint": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@types/node": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "yaml": "catalog:"
+  }
+}

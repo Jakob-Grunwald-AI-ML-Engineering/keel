@@ -1,0 +1,32 @@
+packages:
+  - packages/*
+
+# Every third-party dependency comes from a catalog. The default catalog holds exact pins;
+# peer dependencies use catalog:peers, whose caret ranges survive packing.
+catalogMode: strict
+catalog:
+  "@biomejs/biome": 2.6.10
+  "@changesets/cli": 3.1.0
+  "@types/node": 26.6.11
+  oxlint: 1.97.0
+  oxlint-tsgolint: 7.0.2009
+  typescript: 7.0.2
+  vitest: 5.1.2
+  yaml: 2.9.1
+  zod: 4.6.7
+catalogs:
+  peers:
+    "@biomejs/biome": ^2.6.10
+    oxlint: ^1.97.0
+    oxlint-tsgolint: ^7.0.2009
+    typescript: ^7.0.2
+    zod: ^4.6.7
+
+# Copied from packages/dev-config/pnpm-settings.yaml; dev-config's pnpm-settings test fails on drift.
+engineStrict: true
+saveExact: true
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@keel-kit/*" # keel's own packages: released through keel's own gate
+trustPolicy: no-downgrade
+allowBuilds: {}
