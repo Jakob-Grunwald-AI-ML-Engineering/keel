@@ -1,0 +1,80 @@
+{
+  "name": "@keel-kit/tokens",
+  "version": "0.0.0",
+  "description": "Colour maths, palette generators and the closed token vocabulary every theme fills, resolved from a few seeds and projected to CSS variables and native values.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/tokens"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./color": {
+      "keel-source": "./src/color.ts",
+      "types": "./dist/color.d.ts",
+      "default": "./dist/color.js"
+    },
+    "./fixtures": {
+      "keel-source": "./src/fixtures.ts",
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./color": {
+        "types": "./dist/color.d.ts",
+        "default": "./dist/color.js"
+      },
+      "./fixtures": {
+        "types": "./dist/fixtures.d.ts",
+        "default": "./dist/fixtures.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./color": "neutral",
+      "./fixtures": "neutral"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

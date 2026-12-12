@@ -5,11 +5,15 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  "@babel/parser": 8.1.6
+  "@babel/types": 8.1.6
   "@biomejs/biome": 2.6.10
   "@changesets/cli": 3.1.0
   "@types/node": 26.6.11
+  lucide: 1.90.0
   oxlint: 1.97.0
   oxlint-tsgolint: 7.0.2009
+  pino: 10.4.0
   typescript: 7.0.2
   vitest: 5.1.2
   yaml: 2.9.1
@@ -17,13 +21,15 @@ catalog:
 catalogs:
   peers:
     "@biomejs/biome": ^2.6.10
+    lucide: ^1.90.0
     oxlint: ^1.97.0
     oxlint-tsgolint: ^7.0.2009
+    pino: ^10.4.0
     typescript: ^7.0.2
     vitest: ^5.1.2
     zod: ^4.6.7
 
-# Copied from packages/dev-config/pnpm-settings.yaml; dev-config's pnpm-settings test fails on drift.
+# Copied from packages/dev-config/pnpm-settings.yaml; consumer-check's pnpm-settings test fails on drift.
 engineStrict: true
 saveExact: true
 minimumReleaseAge: 1440

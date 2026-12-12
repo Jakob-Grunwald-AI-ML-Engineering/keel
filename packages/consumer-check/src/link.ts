@@ -1,0 +1,208 @@
+// keel-link points a consumer's installed keel packages at a local keel checkout, so a watched
+// `dist` there is what the consumer runs. It swaps the entries under node_modules and touches no
+// committed file: no manifest, lockfile or workspace file changes. What it replaced is recorded in
+// the gitignored .keel/link-state.json; keel-unlink restores it, and keel-check fails while the
+// file exists. The state, the root and the unlink live in link-state.ts, which loads without the
+// packages a link can replace.
+
+import {
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { defineFailures, err, type Failures, ok, type Result } from "@keel-kit/result";
+import { z } from "zod";
+import {
+  atRepositoryRoot,
+  isLinkState,
+  LINK_STATE_FILE,
+  type LinkEntry,
+  type LinkFailure,
+  type LinkFailurePayloads,
+  type LinkState,
+  lstat,
+  reason,
+  STASH_DIR,
+  stateDirs,
+  workspaceFolders,
+} from "./link-state.ts";
+import { isObject, workspaceDirs } from "./repo.ts";
+import { scopedName } from "./scope.ts";
+
+export {
+  keelUnlink,
+  LINK_STATE_FILE,
+  type LinkEntry,
+  type LinkFailure,
+  type LinkState,
+  readLinkState,
+  repositoryRoot,
+  type UnlinkReport,
+} from "./link-state.ts";
+
+/** The shape keel-link writes; link-state.ts owns the check, so keel-unlink reads it without zod. */
+export const linkStateSchema: z.ZodType<LinkState> = z.custom<LinkState>(isLinkState, {
+  message: "not a link state keel-link wrote",
+});
+
+export const LinkFailures: Failures<LinkFailurePayloads> = defineFailures({
+  not_a_keel_checkout: z.object({ path: z.string() }),
+  not_repository_root: z.object({ path: z.string(), root: z.string() }),
+  unknown_package: z.object({ name: z.string(), known: z.array(z.string()) }),
+  not_installed: z.object({ name: z.string() }),
+  already_linked: z.object({ path: z.string() }),
+  not_linked: z.object({ path: z.string() }),
+  unreadable: z.object({ path: z.string(), reason: z.string() }),
+  io: z.object({ path: z.string(), reason: z.string() }),
+});
+
+/** package name -> absolute package directory, from the keel checkout's workspace. */
+function keelPackages(keelDir: string): Result<Map<string, string>, LinkFailure> {
+  const dirs = workspaceDirs(keelDir);
+  if (!dirs.ok) {
+    return err(
+      LinkFailures.make("not_a_keel_checkout", `${keelDir} is not a workspace`, { path: keelDir }),
+    );
+  }
+  const packages = new Map<string, string>();
+  for (const dir of dirs.value) {
+    if (dir === "") continue;
+    try {
+      const manifest: unknown = JSON.parse(
+        readFileSync(join(keelDir, dir, "package.json"), "utf8"),
+      );
+      if (isObject(manifest) && typeof manifest["name"] === "string") {
+        packages.set(manifest["name"], join(keelDir, dir));
+      }
+    } catch (e) {
+      const path = join(keelDir, dir, "package.json");
+      const why = reason(e);
+      return err(
+        LinkFailures.make("unreadable", `cannot read ${path}: ${why}`, { path, reason: why }),
+      );
+    }
+  }
+  if (packages.size === 0) {
+    return err(
+      LinkFailures.make("not_a_keel_checkout", `${keelDir} holds no packages`, { path: keelDir }),
+    );
+  }
+  return ok(packages);
+}
+
+// Temp file plus rename, as in guards' snapshot gate, until the file-store package owns the atomic write.
+function writeState(root: string, state: LinkState): Result<void, LinkFailure> {
+  const path = join(root, LINK_STATE_FILE);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`);
+    renameSync(temp, path);
+    return ok();
+  } catch (e) {
+    const why = reason(e);
+    return err(LinkFailures.make("io", `cannot write ${path}: ${why}`, { path, reason: why }));
+  }
+}
+
+/**
+ * Points every installed copy of each package (in the root and in each workspace package) at its
+ * directory in keelDir. Names may be short ("result") or full. Nothing is changed unless every
+ * package is found in keel and installed at least once.
+ */
+export function keelLink(
+  root: string,
+  keelDir: string,
+  packages: readonly string[],
+): Result<LinkState, LinkFailure> {
+  const atRoot = atRepositoryRoot(root);
+  if (!atRoot.ok) return atRoot;
+  const existing = stateDirs(root);
+  if (!existing.ok) return existing;
+  const linked = existing.value[0];
+  if (linked !== undefined) {
+    const path = join(root, linked, LINK_STATE_FILE);
+    return err(
+      LinkFailures.make("already_linked", `already linked (${path}); run keel-unlink first`, {
+        path,
+      }),
+    );
+  }
+  const keel = keelPackages(resolve(keelDir));
+  if (!keel.ok) return keel;
+  const dirs = workspaceFolders(root);
+  if (!dirs.ok) return dirs;
+
+  const links: LinkEntry[] = [];
+  // "result" and "@keel-kit/result" name one package; each is linked once.
+  for (const name of new Set(packages.map((p) => scopedName(p)))) {
+    const linkedTo = keel.value.get(name);
+    if (linkedTo === undefined) {
+      return err(
+        LinkFailures.make("unknown_package", `${name} is not a package of the keel checkout`, {
+          name,
+          known: [...keel.value.keys()].toSorted(),
+        }),
+      );
+    }
+    const before = links.length;
+    for (const dir of dirs.value) {
+      const modules = dir === "" ? "node_modules" : `${dir}/node_modules`;
+      const path = `${modules}/${name}`;
+      const stat = lstat(join(root, path));
+      if (stat === undefined) continue;
+      if (stat.isSymbolicLink()) {
+        links.push({
+          package: name,
+          path,
+          linkedTo,
+          restore: { kind: "symlink", target: readlinkSync(join(root, path)) },
+        });
+      } else if (stat.isDirectory()) {
+        links.push({
+          package: name,
+          path,
+          linkedTo,
+          restore: { kind: "moved", stash: `${modules}/${STASH_DIR}/${name}` },
+        });
+      }
+    }
+    if (links.length === before) {
+      return err(LinkFailures.make("not_installed", `${name} is not installed here`, { name }));
+    }
+  }
+
+  const state: LinkState = { keelDir: resolve(keelDir), links };
+  // The state is written first, so a link interrupted half-way can still be undone.
+  const written = writeState(root, state);
+  if (!written.ok) return written;
+  for (const link of links) {
+    const abs = join(root, link.path);
+    try {
+      if (link.restore.kind === "symlink") {
+        unlinkSync(abs);
+      } else {
+        const stash = join(root, link.restore.stash);
+        mkdirSync(dirname(stash), { recursive: true });
+        renameSync(abs, stash);
+      }
+      symlinkSync(link.linkedTo, abs, "dir");
+    } catch (e) {
+      // The state is written: keel-unlink puts back what was replaced so far.
+      const why = reason(e);
+      return err(
+        LinkFailures.make(
+          "io",
+          `cannot link ${link.path}: ${why}; run keel-unlink to undo the partial link`,
+          { path: link.path, reason: why },
+        ),
+      );
+    }
+  }
+  return ok(state);
+}

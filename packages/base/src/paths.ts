@@ -1,0 +1,128 @@
+/// <reference types="node" />
+// Node subpath: the machine paths every keel package writes under.
+import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import {
+  defineFailures,
+  err,
+  type FailureOf,
+  type Failures,
+  invariant,
+  ok,
+  type Result,
+} from "@keel-kit/result";
+import { z } from "zod";
+
+export interface KeelPaths {
+  /** Settings a person edits. */
+  readonly config: string;
+  /** Credentials, sessions, locks and leases: never under cache. */
+  readonly state: string;
+  /** What may be deleted at any time. */
+  readonly cache: string;
+}
+
+/** An env value counts only when it is an absolute path; empty and relative values are ignored, as XDG says. */
+function fromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string,
+): string | undefined {
+  const value = env[name];
+  return value !== undefined && value !== "" && isAbsolute(value) ? value : undefined;
+}
+
+/**
+ * Resolves the three keel roots, each in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, then the
+ * XDG default under home (`~/.config/keel`, `~/.local/state/keel`, `~/.cache/keel`). Pure: env and home
+ * come in.
+ */
+export function keelPaths(
+  env: Readonly<Record<string, string | undefined>>,
+  o: { readonly home: string },
+): KeelPaths {
+  invariant(isAbsolute(o.home), "keelPaths needs an absolute home directory");
+  const root = (keel: string, xdg: string, fallback: string): string => {
+    const own = fromEnv(env, keel);
+    if (own !== undefined) return own;
+    const base = fromEnv(env, xdg);
+    return base !== undefined ? join(base, "keel") : join(o.home, fallback, "keel");
+  };
+  return {
+    config: root("KEEL_CONFIG_HOME", "XDG_CONFIG_HOME", ".config"),
+    state: root("KEEL_STATE_HOME", "XDG_STATE_HOME", join(".local", "state")),
+    cache: root("KEEL_CACHE_HOME", "XDG_CACHE_HOME", ".cache"),
+  };
+}
+
+const NAME = /^[a-z0-9][a-z0-9._-]*$/;
+
+/** The one directory a package or CLI owns under a root: `<root>/<name>`. name is a single lower-case segment. */
+export function ownDir(root: string, name: string): string {
+  invariant(
+    NAME.test(name) && name !== "." && name !== "..",
+    "ownDir needs a single lower-case path segment",
+  );
+  return join(root, name);
+}
+
+export const PATH_ERRNOS = [
+  "EACCES",
+  "EPERM",
+  "EROFS",
+  "ENOSPC",
+  "ENOTDIR",
+  "EIO",
+  "other",
+] as const;
+export type PathErrno = (typeof PATH_ERRNOS)[number];
+
+export const PathFailures: Failures<{
+  not_directory: { path: string };
+  unusable: { path: string; errno: PathErrno };
+}> = defineFailures({
+  not_directory: z.object({ path: z.string() }),
+  unusable: z.object({ path: z.string(), errno: z.enum(PATH_ERRNOS) }),
+});
+export type PathFailure = FailureOf<typeof PathFailures>;
+
+function codeOf(e: unknown): unknown {
+  return typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
+}
+
+function errnoOf(e: unknown): PathErrno {
+  const code = codeOf(e);
+  return PATH_ERRNOS.find((known) => known === code) ?? "other";
+}
+
+/**
+ * Creates path and its missing parents with mode 0700, and narrows an existing directory to 0700.
+ * `not_directory` when path exists as something else; `unusable` with a PathErrno when it cannot be created or narrowed.
+ */
+export function ensurePrivateDir(path: string): Result<string, PathFailure> {
+  invariant(isAbsolute(path), "ensurePrivateDir needs an absolute path");
+  try {
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    const stat = statSync(path);
+    if (!stat.isDirectory()) {
+      return err(
+        PathFailures.make("not_directory", "the path exists and is not a directory", { path }),
+      );
+    }
+    if ((stat.mode & 0o777) !== 0o700) chmodSync(path, 0o700);
+    return ok(path);
+  } catch (e) {
+    if (codeOf(e) === "EEXIST") {
+      return err(
+        PathFailures.make("not_directory", "the path exists and is not a directory", { path }, e),
+      );
+    }
+    return err(
+      PathFailures.make(
+        "unusable",
+        "the directory cannot be created or made private",
+        { path, errno: errnoOf(e) },
+        e,
+      ),
+    );
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "name": "@keel-kit/guards",
+  "version": "0.0.0",
+  "description": "The one source-scanning engine: rules over a whole tree or in-memory files, shrink-only ledgers, anti-vacuity plants, leak, timing, owner and ambient-read rules, and a snapshot gate that CI never updates.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/guards"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "bin": {
+    "keel-guard": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./leak": {
+      "keel-source": "./src/leak.ts",
+      "types": "./dist/leak.d.ts",
+      "default": "./dist/leak.js"
+    },
+    "./timing": {
+      "keel-source": "./src/timing.ts",
+      "types": "./dist/timing.d.ts",
+      "default": "./dist/timing.js"
+    },
+    "./owners": {
+      "keel-source": "./src/owners.ts",
+      "types": "./dist/owners.d.ts",
+      "default": "./dist/owners.js"
+    },
+    "./snapshot": {
+      "keel-source": "./src/snapshot.ts",
+      "types": "./dist/snapshot.d.ts",
+      "default": "./dist/snapshot.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./leak": {
+        "types": "./dist/leak.d.ts",
+        "default": "./dist/leak.js"
+      },
+      "./timing": {
+        "types": "./dist/timing.d.ts",
+        "default": "./dist/timing.js"
+      },
+      "./owners": {
+        "types": "./dist/owners.d.ts",
+        "default": "./dist/owners.js"
+      },
+      "./snapshot": {
+        "types": "./dist/snapshot.d.ts",
+        "default": "./dist/snapshot.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node",
+      "./leak": "node",
+      "./timing": "node",
+      "./owners": "node",
+      "./snapshot": "node",
+      "./testing": "node"
+    }
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@babel/parser": "catalog:",
+    "@babel/types": "catalog:"
+  },
+  "peerDependencies": {
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

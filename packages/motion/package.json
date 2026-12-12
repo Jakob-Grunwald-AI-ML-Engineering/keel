@@ -1,0 +1,119 @@
+{
+  "name": "@keel-kit/motion",
+  "version": "0.0.0",
+  "description": "Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames and morph plans, the layout maths renderers draw from, and the calibration measured on a phone.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/motion"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./layout": {
+      "keel-source": "./src/layout.ts",
+      "types": "./dist/layout.d.ts",
+      "default": "./dist/layout.js"
+    },
+    "./fixtures": {
+      "keel-source": "./src/fixtures.ts",
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/frame-scheduler": {
+      "keel-source": "./src/testing/frame-scheduler.ts",
+      "types": "./dist/testing/frame-scheduler.d.ts",
+      "default": "./dist/testing/frame-scheduler.js"
+    },
+    "./testing/haptics": {
+      "keel-source": "./src/testing/haptics.ts",
+      "types": "./dist/testing/haptics.d.ts",
+      "default": "./dist/testing/haptics.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./layout": {
+        "types": "./dist/layout.d.ts",
+        "default": "./dist/layout.js"
+      },
+      "./fixtures": {
+        "types": "./dist/fixtures.d.ts",
+        "default": "./dist/fixtures.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/frame-scheduler": {
+        "types": "./dist/testing/frame-scheduler.d.ts",
+        "default": "./dist/testing/frame-scheduler.js"
+      },
+      "./testing/haptics": {
+        "types": "./dist/testing/haptics.d.ts",
+        "default": "./dist/testing/haptics.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./layout": "neutral",
+      "./fixtures": "neutral",
+      "./testing": "neutral",
+      "./testing/frame-scheduler": "neutral",
+      "./testing/haptics": "neutral"
+    },
+    "seams": [
+      "frame-scheduler",
+      "haptics"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/result": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,18 @@
+---
+"@keel-kit/guards": minor
+---
+
+First release of guards, the one source-scanning engine: rules over a whole tree or in-memory files,
+shrink-only ledgers with closed reasons and checked due dates, a file floor and a planted offender per rule, the
+NUL-byte rule (also for source files that count as binary), the leak rule with tarball and commit-message
+scans and withheld paths and lines, the timing rules, owner rules and a scope-aware ambient-read rule, the
+snapshot gate that CI never updates and that returns unreadable and unwritable snapshots as failures, and the
+`keel-guard` command with `--help`.
+
+Rules may be scoped by path (`Rule.paths`); the timing rules read test files only by default
+(`TIMING_TEST_PATHS`) and also catch a timer that calls a test's `done` callback and `waitForTimeout(N)`. The
+credential class covers GitHub, GitLab, npm, AWS, Slack, Stripe live, Google, Anthropic and OpenAI token shapes,
+and a `leak-ok` comment never silences a credential or a private key. `loadLeakTerms` merges its sources and
+treats a missing untracked file as not given, and reports a malformed envelope line before a count mismatch.
+`snapshotFlags` treats any `CI` value but empty, `0` or `false` as CI. `keel-guard` prints why the config failed
+to load, names a missing `--tarballs` directory, and gives the line of a parse failure.

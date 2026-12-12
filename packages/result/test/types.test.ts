@@ -18,13 +18,13 @@ import {
 export const SnapshotFailures: Failures<{
   drift: { path: string; diff: string };
   missing: { path: string };
-  "update-in-ci": { path: string };
+  update_in_ci: { path: string };
   aborted: {};
   rate_limited: { retryAfterSeconds?: number };
 }> = defineFailures({
   drift: z.object({ path: z.string(), diff: z.string() }),
   missing: z.object({ path: z.string() }),
-  "update-in-ci": z.object({ path: z.string() }),
+  update_in_ci: z.object({ path: z.string() }),
   aborted: z.object({}),
   rate_limited: z.object({ retryAfterSeconds: z.number().exactOptional() }),
 });
@@ -68,7 +68,7 @@ describe("make", () => {
 describe("FailureOf", () => {
   it("is a union on kind that narrows in a switch closed by assertNever", () => {
     expectTypeOf<SnapshotFailure["kind"]>().toEqualTypeOf<
-      "drift" | "missing" | "update-in-ci" | "aborted" | "rate_limited"
+      "drift" | "missing" | "update_in_ci" | "aborted" | "rate_limited"
     >();
     expectTypeOf<SnapshotFailure>().toExtend<FailureBase>();
     const show = (f: SnapshotFailure): string => {
@@ -76,7 +76,7 @@ describe("FailureOf", () => {
         case "drift":
           return `${f.path}:${f.diff}`;
         case "missing":
-        case "update-in-ci":
+        case "update_in_ci":
           return f.path;
         case "aborted":
           return "aborted";

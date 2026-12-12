@@ -31,7 +31,11 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Colour maths, palette generators and the closed token vocabulary every theme fills.",
-    "dependsOn": [],
+    "dependsOn": [
+      {
+        "name": "result"
+      }
+    ],
     "wave": 1,
     "home": "keel"
   },
@@ -39,8 +43,11 @@
     "name": "motion",
     "domain": "design-foundation",
     "layer": "core",
-    "purpose": "Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans.",
+    "purpose": "Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans, and the layout maths under ./layout.",
     "dependsOn": [
+      {
+        "name": "result"
+      },
       {
         "name": "contract-kit",
         "only": "./fixtures and ./testing"
@@ -54,7 +61,17 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Platform-neutral glyph path data with a closed base set and defineIcons for project sets.",
-    "dependsOn": [],
+    "dependsOn": [
+      {
+        "name": "contract-kit",
+        "only": "./testing"
+      },
+      {
+        "name": "result",
+        "only": "./lucide",
+        "optional": true
+      }
+    ],
     "wave": 1,
     "home": "keel"
   },
@@ -93,7 +110,7 @@
     "name": "cron",
     "domain": "realtime-data",
     "layer": "foundation",
-    "purpose": "Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slot keys.",
+    "purpose": "Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slots in a range, slot keys.",
     "dependsOn": [
       {
         "name": "result"
@@ -119,7 +136,7 @@
     "name": "consumer-check",
     "domain": "toolkit-platform",
     "layer": "tooling",
-    "purpose": "Check any keel-consuming repository runs: exact pins, no local links, coherent Node and image pins, adoption file; keel-link helpers.",
+    "purpose": "Check any keel-consuming repository runs: exact pins, no local links, pnpm settings against dev-config's template, coherent Node and image pins, adoption file; keel-link helpers.",
     "dependsOn": [
       {
         "name": "result"

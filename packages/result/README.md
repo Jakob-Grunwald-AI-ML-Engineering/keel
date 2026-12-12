@@ -20,6 +20,7 @@ keel's packages are published. Node 22.18 or newer.
 |---|---|---|
 | `@keel-kit/result` | neutral | `zod` (peer) |
 | `@keel-kit/result/http` | neutral | `zod` (peer) |
+| `@keel-kit/result/invariant` | neutral | nothing |
 
 ## API
 
@@ -57,6 +58,8 @@ class InvariantError extends Error {
 function isInvariantError(e: unknown): e is InvariantError;
 function invariant(condition: unknown, message: string): asserts condition;
 function assertNever(value: never, context?: string): never;
+// These four are also exported from @keel-kit/result/invariant, which imports nothing: a package whose
+// code must not load zod throws the same error from there.
 
 // @keel-kit/result/http
 interface ErrorBody {
@@ -175,6 +178,7 @@ None: the package is pure. It declares no seam, so it has no `./testing` subpath
   release adds `<version>.json`.
 - `test/two-copies.test.ts`: loads the module a second time as a separate copy; `instanceof` fails across the
   copies and `isInvariantError` still works.
+- `test/invariant.test.ts`: `./invariant` imports nothing and exports the same error as the root.
 - `test/http.test.ts`: what `toErrorBody` lifts and drops, and what `ErrorBody` accepts.
 
 ## Lessons

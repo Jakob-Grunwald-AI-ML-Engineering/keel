@@ -1,0 +1,93 @@
+{
+  "name": "@keel-kit/icons",
+  "version": "0.0.0",
+  "description": "Platform-neutral glyph path data on a 24-unit grid: a closed base set, defineIcons for a project's own set, and stroke weights.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/icons"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./lucide": {
+      "keel-source": "./src/lucide.ts",
+      "types": "./dist/lucide.d.ts",
+      "default": "./dist/lucide.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./lucide": {
+        "types": "./dist/lucide.d.ts",
+        "default": "./dist/lucide.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./lucide": "neutral",
+      "./testing": "neutral"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "lucide": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/result": {
+      "optional": true
+    },
+    "lucide": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "lucide": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

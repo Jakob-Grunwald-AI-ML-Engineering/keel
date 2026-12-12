@@ -1,0 +1,235 @@
+# @keel-kit/base
+
+## Purpose
+
+The injected primitives every keel package takes instead of reaching for globals: time, randomness, ids,
+backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a pool of warm resources
+and machine paths. base holds the system implementations and the only fakes of these seams; other test kits
+re-export the fakes rather than defining their own. base logs nothing and takes no logger.
+
+## Install
+
+```sh
+pnpm add @keel-kit/base @keel-kit/result zod
+```
+
+That line is everything base needs, at run time and for the fakes in `./testing/<seam>`. Only the seam
+contracts in `@keel-kit/base/testing` need one more package: `pnpm add -D @keel-kit/contract-kit`. Pin exact
+versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+
+| Entry | Platform | What |
+|---|---|---|
+| `@keel-kit/base` | neutral | the primitives and seam types |
+| `@keel-kit/base/pool` | neutral | `ResourcePool` |
+| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `ensurePrivateDir` |
+| `@keel-kit/base/testing` | neutral | the seam contracts and `describe<Seam>Conformance` |
+| `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source` |
+
+## API
+
+```ts
+type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+type JsonObject = { [k: string]: Json };
+type Cancel = () => void;
+
+interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
+function systemClock(o?: { unref?: boolean }): Clock;
+function every(clock: Clock, ms: number, fn: () => void | Promise<void>,
+  o?: { signal?: AbortSignal; immediate?: boolean; onError?: (e: unknown) => void }): Cancel;
+
+interface Random { bytes(n: number): Uint8Array }
+const systemRandom: Random;                                   // crypto.getRandomValues
+function randomToken(random: Random, bytes?: number /* 32 */): string;   // base64url, no padding
+function randomInt(random: Random, maxExclusive: number): number;        // uniform; maxExclusive 1 to 2^48
+interface IdSource { next(): string }
+const systemIds: IdSource;                                    // UUID v4 from systemRandom
+
+interface BackoffPolicy { baseMs: number; maxMs: number; factor?: number /* 2 */;
+  jitter: "full" | "equal" | "none"; maxAttempts?: number }
+function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based */, random: Random): number | null;
+
+interface KeyedLane { run<T>(key: string, fn: () => Promise<T>): Promise<T>; idle(key: string): Promise<void>; readonly size: number }
+function createKeyedLane(): KeyedLane;
+
+const LimiterFailures: Failures<{ busy: { queued: number }; aborted: {} }>;
+interface Limiter { run<T>(fn: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<Result<T, LimiterFailure>>;
+  readonly running: number; readonly queued: number }
+function createLimiter(o: { concurrency: number; maxQueue?: number }): Limiter;
+
+const TimeoutFailures: Failures<{ timeout: { ms: number }; aborted: {} }>;
+function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<void, /* aborted */>>;
+function withTimeout<T>(p: Promise<T>, ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<T, TimeoutFailure>>;
+
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+const WS_STATE: { connecting: 0; open: 1; closing: 2; closed: 3 };
+interface WebSocketLike { url; readyState; send(data); close(code?, reason?); add/removeEventListener("open" | "message" | "error" | "close", listener) }
+type WebSocketFactory = (url: string, protocols?: string | readonly string[]) => WebSocketLike;
+const systemWebSocket: WebSocketFactory;                      // the platform WebSocket; a failed connect ends alike on every Node
+interface EventSourceLike { url; readyState /* 0 | 1 | 2 */; close(); add/removeEventListener(type, (e: { data; lastEventId }) => void) }
+type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) => EventSourceLike;
+```
+
+- **Time.** A consumer that only reads time takes `Pick<Clock, "now">`. `setTimeout` never calls back
+  synchronously and never before its delay; a negative or NaN delay counts as 0, and `Infinity` never fires.
+  `systemClock` waits out a delay longer than the platform timers allow (2^31 - 1 ms) in steps, so it fires on
+  time instead of at once. `systemClock({ unref: true })` keeps a pending timer from holding a Node process
+  open.
+- **every** is single-flight: a tick still running when the next falls due is skipped, never stacked, and the
+  cadence does not drift with a tick's duration. A rejected or throwing tick goes to `onError`; without one it
+  is rethrown asynchronously, as an uncaught error. The loop stops on cancel or abort.
+- **backoffDelay** returns the wait before retry number `attempt`: the ceiling is
+  `min(maxMs, baseMs * factor^(attempt - 1))`, `full` jitter draws from `[0, ceiling]`, `equal` from
+  `[ceiling/2, ceiling]`, `none` returns the ceiling. `baseMs` 0 keeps the ceiling at 0 for every attempt, and
+  `maxMs` stays below 2^48. With `maxAttempts`, an attempt past it returns `null`, which is the caller's signal
+  to give up. `maxAttempts` counts retries, not calls: the first call is not a retry, so `maxAttempts: 4`
+  allows five calls in all. Retry itself belongs to the caller:
+
+  ```ts
+  const policy: BackoffPolicy = { baseMs: 100, maxMs: 5_000, jitter: "full", maxAttempts: 4 };
+
+  async function withRetries<T>(call: () => Promise<T>, clock: Clock, random: Random): Promise<T> {
+    for (let retry = 1; ; retry++) {
+      try {
+        return await call();
+      } catch (e) {
+        const wait = backoffDelay(policy, retry, random);
+        if (wait === null) throw e; // 4 retries spent: 5 calls in all
+        await sleep(wait, { clock });
+      }
+    }
+  }
+  ```
+- **KeyedLane** runs work for one key in call order, one at a time; keys never wait on each other. Each caller
+  gets its own outcome, a rejection never wedges the lane, and a key is dropped once its lane is empty.
+- **Limiter** runs at most `concurrency` at once and queues the rest in FIFO order. Beyond `maxQueue` it
+  returns `busy`; an abort while queued frees the place and returns `aborted`. Once started, the work gets the
+  signal and owns the abort; its rejection reaches the caller unchanged.
+- **withTimeout** ends only the wait: on `timeout` or `aborted` the work is left to settle, and a later
+  rejection is never unhandled. `sleep` and `withTimeout` with `Infinity` wait until aborted.
+- **The network seams** are the shapes of the platform's fetch, WebSocket and EventSource. fetch and
+  EventSource are passed in directly (`fetch: globalThis.fetch`); a WebSocket comes from `connect:
+  systemWebSocket`. It is the platform WebSocket, except that a connection that fails before it opens
+  (refused, unresolvable, rejected handshake) always reports `error` with `readyState` already CLOSED,
+  then one `close` with code 1006 and `wasClean` false; `send` and `close` after the error are discarded.
+  Node 22 never closes a refused connection, so systemWebSocket dispatches that close one macrotask after
+  the error and drops a late native one. A connection dropped after it opened may close without a
+  preceding `error` on Node 22.
+
+### ./pool
+
+```ts
+class ResourcePool<R extends { close(): Promise<void> }> {
+  constructor(o: { clock: Pick<Clock, "now">; idleMs: number });
+  use<T>(r: { key; group; mint(): Promise<R>; isStale?(r: R): boolean; keepOnError?(e: unknown): boolean },
+    body: (r: R) => Promise<T>): Promise<T>;
+  exclusive<T>(group: string, body: () => Promise<T>): Promise<T>;
+  closeIdle(): Promise<void>; closeGroup(group: string): Promise<void>; closeAll(): Promise<void>;
+  readonly warmKeys: readonly string[];
+}
+```
+
+Keeps expensive resources (a browser, a database connection) warm between calls. Resources in one group are
+mutually exclusive: at most one is warm and calls in the group never overlap, so asking for a second key closes
+the first. A key belongs to one group; using it under another is a bug and throws an `InvariantError`. An idle
+or stale resource is never handed out. A failed body closes the resource unless `keepOnError` keeps it; a
+failed mint stores nothing. The pool starts no timers: call `closeIdle` on your own cadence (for example with
+`every`) and `closeAll` on shutdown. `closeAll` lets calls already made run, then closes everything; a call
+made after it is a bug. Keys never appear in errors, because a caller may build them from its own data.
+
+### ./paths (Node)
+
+```ts
+function keelPaths(env: Record<string, string | undefined>, o: { home: string }): KeelPaths;   // { config; state; cache }
+function ownDir(root: string, name: string): string;          // <root>/<name>, one lower-case segment
+function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included
+const PathFailures: Failures<{ not_directory: { path: string }; unusable: { path: string; errno: PathErrno } }>;
+```
+
+Each root resolves in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, then `~/.config/keel`,
+`~/.local/state/keel` or `~/.cache/keel`. Empty and relative values are ignored. Each package writes only under
+`<root>/<package or CLI name>/`; credentials, sessions, locks and leases go under state, never under cache.
+`ensurePrivateDir` creates missing directories 0700 and narrows an existing one to 0700.
+
+## Seams
+
+base defines them all: `clock`, `random`, `ids`, `fetch`, `event-source` and `web-socket`, listed in
+`keel.seams`. Each has a contract in `./testing` and a fake in `./testing/<seam>`:
+
+```ts
+// ./testing
+clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract
+describeClockConformance(make, api, o?)   // and one wrapper per seam, always (make, api, o?)
+// subjects: ClockSubject { clock; pass(ms) }, FetchSubject { fetch; origin; route; unreachable },
+//           WebSocketSubject { connect; url; refusedUrl; next(): Promise<WebSocketPeer> },
+//           EventSourceSubject { connect; url; next(): Promise<EventSourcePeer> }
+
+// ./testing/clock         fakeClock({ now? }): Clock & { advance(ms): Promise<void>; set(ms): void; pending(): number }
+// ./testing/random        seededRandom(seed): Random
+// ./testing/ids           sequentialIds(prefix = "id-"): IdSource
+// ./testing/fetch         fakeFetch({ onUnhandled?: "throw" | "network-error" }): { fetch; on(method, match, handler); requests }
+// ./testing/web-socket    webSocketHub(): { connect; sockets; last; next() }
+// ./testing/event-source  eventSourceHub({ autoOpen? }): { connect; sources; last; next() }
+```
+
+- `fakeClock().advance(ms)` fires every timer that falls due in order, with `now()` at each timer's due time,
+  and lets pending promise callbacks run after each one by yielding one platform macrotask. It never measures
+  time. The yield is a message on a `MessageChannel`, not a timer, so it costs microseconds per fired timer:
+  advancing a 15 s `every` through a week (40,320 ticks) takes tens of milliseconds. A timer that throws rejects `advance`. Overlapping calls run one after the other, so two `advance(100)`
+  move time by 200; advancing by `Infinity` is a bug.
+- `set(ms)` jumps `now()` without firing anything. A timer the jump made overdue fires on the next `advance`,
+  once, with `now()` reading the jumped time, not its due time. A running `every` arms one timer at a time, so
+  after a jump it ticks once and then keeps its cadence from the jumped time; the ticks it skipped never fire.
+  To see every tick of a long period, `advance` through it instead.
+
+  ```ts
+  const clock = fakeClock();
+  const at: number[] = [];
+  every(clock, 1_000, () => {
+    at.push(clock.now());
+  });
+  await clock.advance(1_000); // at: [1000]
+  clock.set(3_600_000);       // nothing fires; the tick due at 2000 is now overdue
+  await clock.advance(2_500); // at: [1000, 3600000, 3601000, 3602000]
+  ```
+- `fakeFetch` answers through `on(method, match, handler)`, where match is a path starting with `/`, a full
+  URL (a string or a `URL`, compared by href), a RegExp over the URL or a test; any other string is refused by
+  `on` with an `InvariantError`. The latest matching route wins. An unrouted request rejects with an
+  `InvariantError` (`"throw"`, the default) or a `TypeError` like an unreachable host (`"network-error"`).
+  As with the platform, the response's `url` is the request URL without its fragment, an abort before the
+  response rejects with the signal's reason, and an abort after it errors the body stream.
+- The hubs hand out fake sockets and sources with per-hub state, never static. The test plays the server:
+  `open()`, `message()` or `emit()`, `serverClose()`, `fail()`. These deliver their events asynchronously, as
+  the platform does, and resolve once the listeners have run, so `await socket.open()` is enough. `close()`
+  moves to closing at once and reports `close` later; `send()` while connecting throws an `InvalidStateError`.
+
+## Testing
+
+- `test/*.contract.test.ts` runs every contract against the system implementation and the fake: the platform
+  fetch, systemWebSocket and the platform EventSource against local servers in `test/support/servers.ts`. Node 22.18 and 26 have
+  EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the
+  contract project; without it the EventSource contract file fails instead of skipping.
+- Table tests: backoff caps, each jitter mode at seeded values and `null` past `maxAttempts`; `every` skips a
+  slow tick; a rejected lane run leaves the next one unaffected; the limiter never exceeds its concurrency and
+  returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes;
+  systemWebSocket over a platform socket that never closes after an error reports CLOSED from the error on
+  and discards send and close there, closes once with 1006, forwards a late native close at most once, and
+  reaches close listeners added before and after the error.
+
+## Lessons
+
+- A per-key chain hangs on a settled tail, so one failure never wedges the work behind it, and each caller
+  sees only its own outcome. Drop the key once its last run settles, checking identity so a slower
+  predecessor does not remove a newer tail; otherwise the map grows one entry per key forever.
+- A scheduler must never overlap its own ticks: skip a tick that falls due while the last still runs.
+- A timeout ends the wait, not the work. Keep a handler on the work so a late rejection is not unhandled.
+- A fake socket that fires `close` synchronously inside `close()`, or delivers events synchronously, hides
+  ordering bugs the platform would show. The fakes follow the platform's transitions and are checked against
+  it by the same contract.
+- Fakes with static instance lists leak between tests; every fake keeps its state per instance.
+- A limiter's queue must be bounded and abortable, and a finished run hands its place straight to the next
+  waiter, or a new caller can slip past the queue and exceed the concurrency.
+- A pool of warm resources starts no timers; the caller drives idle expiry, which keeps it testable on a fake
+  clock. A resource is removed from the pool before it is closed, so a failing close never leaves a
+  half-dead entry to hand out again, and keys stay out of errors.
+- Defaults for machine paths come from one place, with state kept apart from cache: a lock or a session in a
+  cache directory is deleted by the first cleanup.

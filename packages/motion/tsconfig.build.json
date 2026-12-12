@@ -1,0 +1,12 @@
+{
+  "extends": [
+    "@keel-kit/dev-config/tsconfig/lib.json",
+    "@keel-kit/dev-config/tsconfig/neutral.json"
+  ],
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "customConditions": ["keel-source"]
+  },
+  "include": ["src"]
+}

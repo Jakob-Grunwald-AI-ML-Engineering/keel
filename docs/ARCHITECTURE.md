@@ -1,6 +1,6 @@
 # keel architecture
 
-Status: **designed; wave 1 is being built** in the pnpm workspace at the repository root. This document is the
+Status: **designed; waves 1 and 2 are built** in the pnpm workspace at the repository root. This document is the
 map; each domain has its own design document under [`design/`](design/). Decisions taken so far and the ones
 still open are listed below.
 
@@ -58,7 +58,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds `dev-config`, `result` and `contract-kit`; the rest of wave 1 is being built.
+dependencies do not constrain a package's wave. The workspace holds waves 1 and 2.
 
 | Wave | Packages |
 |---|---|

@@ -7,7 +7,7 @@ This domain lets one product define a design language and have it applied everyw
 | Package | Layer | Wave | Purpose |
 |---|---|---|---|
 | tokens | core | 1 | Colour maths, palette generators and the closed token vocabulary every theme fills. |
-| motion | core | 1 | Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans. |
+| motion | core | 1 | Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans, and the layout maths under ./layout. |
 | icons | core | 1 | Platform-neutral glyph path data with a closed base set and defineIcons for project sets. |
 | ui-contracts | core | 4 | Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label; UI runtime seams (incl. ScrollMemory and Highlighter) and the RendererHarness types at ./testing/harness. |
 | theme | core | 5 | The design language as a versioned ThemeDocument, with migration, parsing, completeness and contrast checks, and per-renderer projections. |
@@ -22,117 +22,180 @@ Every package declares `keel.layer` and a per-subpath `keel.platforms` map. zod 
 ### tokens
 
 - **What it is**: It owns colour maths (OKLCH, contrast, compositing, legibility adjustment), the ramp and series generators, and the closed token vocabulary: colour roles, status tones, shape roles, text roles, space steps, durations, elevation, density and materials. `resolveTokens` turns a few seeds into a full token set for one mode. Two projections are generated from that one value, CSS variables and native values, so neither platform parses the other's strings.
-- **Public surface** (all neutral; `./color` holds the maths alone; `./fixtures` holds golden data):
+- **Public surface** (all neutral; `./color` holds the maths alone and imports no zod: its only import is `result/invariant`, for `InvariantError`; the root re-exports it; `./fixtures` holds golden data):
 ```ts
-export type Hex = `#${string}`; export type Mode = "light" | "dark";
+export type Hex = `#${string}`; export const MODES = ["light","dark"] as const; // Mode
+export interface Oklch { readonly l: number; readonly c: number; readonly h: number }
 export function toOklch(hex: Hex): Oklch; export function toHex(c: Oklch): Hex;   // sRGB, gamut-mapped by chroma
-export function parseHex(s: string): Hex | null;          // strict #rrggbb narrowing for data-sourced colours
+export function parseHex(s: string): Hex | null;          // strict #rrggbb narrowing, either case, returns lowercase
 export function contrastRatio(fg: Hex, bg: Hex): number;  // WCAG 2.x
 export function over(fg: Hex, alpha: number, bg: Hex): Hex;
-export function deltaEOk(a: Hex, b: Hex): number;
+export function deltaEOk(a: Hex, b: Hex): number;         // OKLab Euclidean distance x 100: black to white is 100
 export function legibleOn(color: Hex, ground: Hex, min: 3 | 4.5): Hex;            // moves OKLCH L only
-export function generateRamp(system: "oklch" | "cubehelix", seed: HueSeed, mode: Mode): Ramp; // 12 steps
-export function generateSeries(count: number, mode: Mode, minDistance?: number): readonly Hex[];
+export interface HueSeed { readonly hue: number; readonly chroma: number }        // OKLCH hue and peak chroma
+export type Ramp = readonly [Hex, Hex, Hex, Hex, Hex, Hex, Hex, Hex, Hex, Hex, Hex, Hex];
+export const RAMP_SYSTEMS = ["oklch","cubehelix"] as const;                        // RampSystem
+export function generateRamp(system: RampSystem, seed: HueSeed, mode: Mode): Ramp; // 12 steps on one lightness curve per mode
+export function generateSeries(count: number, mode: Mode, minDistance?: number): readonly Hex[]; // default 8
 export const COLOR_ROLES = ["bg","bg-raised","bg-elevated","bg-inset","fg","fg-muted","fg-subtle","line",
   "line-strong","accent","accent-fill","accent-ink","accent-soft","focus","scrim","selection"] as const;
 export const STATUS_TONES = ["neutral","success","warning","danger","info"] as const;
+export const STATUS_PARTS = ["fg","fill","ink","soft"] as const;   // StatusColors = Record<StatusPart, Hex>
 export const SHAPE_ROLES = ["inline","control","field","row","card","surface","pill"] as const;
 export const TEXT_ROLES = ["caption","footnote","label","body","callout","headline","title3","title2","title1","display","mono"] as const;
-export const SPACE_STEPS = [0,1,2,3,4,5,6,8,10,12,16] as const;
+export const FONT_ROLES = ["text","display","mono"] as const; export const FONT_WEIGHTS = [100, …, 900] as const;
+export const SPACE_STEPS = [0,1,2,3,4,5,6,8,10,12,16] as const;   // multiples of the space unit
 export const DURATIONS = ["instant","fast","base","slow"] as const;
-export const DURATION_SCALES = { brisk: {…}, standard: {…}, calm: {…} } as const satisfies Record<string, Record<Duration, number>>;
+export const DURATION_SCALE_NAMES = ["brisk","standard","calm"] as const;
+export const DURATION_SCALES: Readonly<Record<DurationScale, Readonly<Record<Duration, number>>>>; // ms
 export const ELEVATIONS = ["flat","low","mid","high"] as const;
+export const ELEVATION_STYLES = ["none","soft","crisp"] as const;
 export const DENSITIES = ["compact","comfortable","spacious"] as const;
 export const MATERIALS = ["solid","hairline","frost"] as const;
 export const MATERIAL_SURFACES = ["bar","sheet","peek","menu","drawer","notice","card","toolbar"] as const;
-// ColorRole, StatusTone, ShapeRole, TextRole, SpaceStep, Duration, DurationScale, Density, Material, MaterialSurface
+// each set has its derived union: ColorRole, StatusTone, StatusPart, ShapeRole, TextRole, FontRole, FontWeight,
+// SpaceStep, Duration, DurationScale, Elevation, ElevationStyle, Density, Material, MaterialSurface
 export interface FontFace { readonly family: string; readonly fallback: readonly string[]; readonly native?: string }
+export interface ShapeSeeds { control: number; field: number; row: number; card: number; surface: number; concentric: boolean }
 export interface TokenSeeds {
   readonly color: { system: RampSystem; neutral: HueSeed; accent: HueSeed; status: Record<Exclude<StatusTone,"neutral">, number>;
-    series: number; pin?: Partial<Record<Mode, Partial<Record<ColorRole, Hex>>>> };   // exact hex, still checked
-  readonly type: { text: FontFace; display: FontFace; mono: FontFace; base: number; ratio: number; weights: {…} };
-  readonly shape: ShapeSeeds;                    // control, field, row, card, surface radii + concentric
+    series: number; pin?: Partial<Record<Mode, Partial<Record<ColorRole, Hex>>>>;   // exact hex, still checked
+    scrimOpacity?: Partial<Record<Mode, number>> };                                  // exact, 0 to 1
+  readonly type: { text: FontFace; display: FontFace; mono: FontFace; base: number; ratio: number;
+    weights: { body: FontWeight; label: FontWeight; title: FontWeight } };
+  readonly shape: ShapeSeeds;
   readonly space: { unit: 2 | 4; density: Density };
-  readonly elevation: "none" | "soft" | "crisp"; // the only home of elevation
+  readonly elevation: ElevationStyle;            // the only home of elevation
   readonly duration: DurationScale;
 }
+export interface Tokens {                        // one mode; both projections are generated from it
+  mode: Mode; color: Record<ColorRole, Hex>; status: Record<StatusTone, StatusColors>; series: readonly Hex[];
+  scrimOpacity: number; font: Record<FontRole, FontFace>; text: Record<TextRole, TextStyle>;   // TextStyle: font, size, lineHeight, weight
+  radius: Record<ShapeRole, number>; concentric: boolean; space: Record<SpaceStep, number>; density: Density;
+  size: SizeTokens; duration: Record<Duration, number>; elevation: Record<Elevation, readonly ShadowLayer[]>;
+}                                                // SizeTokens: controlSm, controlMd, controlLg, row (px)
 export function resolveTokens(seeds: TokenSeeds, mode: Mode): Tokens;
+export function nestedRadius(outer: number, inset: number): number;   // concentric inner corner, floor 2 px
+export const PILL_RADIUS = 9999;
+export type ColorRef = ColorRole | `${StatusTone}.${StatusPart}`;
+export interface ContrastFloor { readonly fg: ColorRef; readonly bg: ColorRef; readonly min: 3 | 4.5 | 7 }
 export const CONTRAST_FLOORS: readonly ContrastFloor[];  // one role-pair table (7 / 4.5 / 3), not per theme
 export function contrastReport(t: Tokens): readonly { floor: ContrastFloor; ratio: number; pass: boolean }[];
-export function toCssVariables(t: Tokens): Readonly<Record<`--ui-${string}`, string>>;
-export function toNativeTokens(t: Tokens): NativeTokens;
-export const TokenSeedsSchema: z.ZodType<TokenSeeds>;
+export function toCssVariables(t: Tokens): Readonly<Record<`--ui-${string}`, string>>;   // every field, concentric and density included
+export function toNativeTokens(t: Tokens): NativeTokens;   // hex and rgba() strings, numbers, RN boxShadow layers
+export const TokenSeedsSchema: z.ZodType<TokenSeeds>;     // strict; a colour is #rrggbb in either case and is stored lowercase; z.toJSONSchema keeps every rule
+// ./fixtures  RAMP_FIXTURES, WCAG_PAIRS, PINNED_PALETTE, PINNED_SCRIM_OPACITY, SAMPLE_SEEDS
 ```
-  `parseHex` returns `Hex | null` because it is a narrowing parse with a single miss, like parseCursor, not an expected failure; callers treat a miss as "no colour".
-- **Depends on**: no keel package. zod is a peer.
+  `parseHex` returns `Hex | null` because it is a narrowing parse with a single miss, like parseCursor, not an expected failure; callers treat a miss as "no colour". `resolveTokens` picks roles from the neutral and accent ramps, lets pins win unchanged (lowercased), and moves every unpinned colour, status parts included, in lightness by the smallest step at which all of its floors in CONTRAST_FLOORS hold at once, so a report on unpinned seeds is clean; a pin that misses is reported, never adjusted. The focus ring follows the accent fill, pinned or moved, unless focus is pinned. The washes and raised grounds (bg-raised, bg-elevated, bg-inset, accent-soft, selection and every status soft) sit just off the page ground; on a pinned ground each unpinned one keeps its contrast with the neutral ramp's ground, on the same side unless that side is clamped at black or white, where it goes to the other side, so it stays visible on a black or white ground; on a mid-tone ground where no text clears both, the text holds the ground and the wash moves away from it. The schema lowercases a pinned colour, and `resolveTokens` lowercases pins in seeds that skipped the schema. A malformed hex literal, a non-finite colour coordinate or opacity, or a bad series count is a bug and throws `InvariantError`.
+- **Depends on**: result (InvariantError). zod is a peer.
 - **Injected seams**: none. All functions are pure. Font files load through ui-contracts' FontSource, and FontFace only names them.
-- **Conformance kit**: golden fixtures in `./fixtures` (each seed gives 12 hex values per mode), contrastRatio against published WCAG pairs, legibleOn (meets min and moves only L), and a toOklch/toHex round trip. A pin fixture reproduces the committed colours of mobile-code's default palette exactly. A type test checks that DURATION_SCALES is total.
+- **Conformance kit**: no seam, so no `./testing`. Golden fixtures in `./fixtures` (each seed gives 12 hex values per system and mode), every step of both systems on the per-mode lightness curve, contrastRatio against published WCAG pairs, legibleOn (meets min and moves only L), and a toOklch/toHex round trip. A clean contrast report across a grid of seeds in both systems and modes, and on pinned grounds. A pin fixture reproduces the committed colours and scrim opacities of mobile-code's default palette exactly. A type test checks that DURATION_SCALES is total.
 - **Lineage**:
-  - nestfinder `packages/theme/src/systems/{oklch,cubehelix,status}.ts, contrast.ts, emit.ts`: seed generation, 12-step ramps, status sets and series are kept. Fixed: it emitted CSS only, its floors were loose constants, and glass sat inside the palette.
+  - nestfinder `packages/theme/src/systems/{oklch,cubehelix,status}.ts, contrast.ts, emit.ts`: seed generation, 12-step ramps, status sets and series are kept. Fixed: it emitted CSS only, its floors were loose constants, glass sat inside the palette, and its cubehelix ramps used a grey-only lightness approximation that drifts off the curve at high chroma.
   - mobile-code `core/src/design/{registry,resolve,project,native-tokens,color}.ts`, `core/test/contrast-floors.ts`: the two projections from one resolved value and the role-pair floors are kept. Fixed: a 2,114-line registry keyed by theme name, 27 radius roles including product roles, and hand-set colours.
   - timetracking `ProjectDot.tsx` (safeHex): validating data colours is kept. Fixed: each app had its own ad hoc validation and tint maths.
 - **Not included**: Display-P3 or `oklch()` output (no repository needs wide gamut, and sRGB hex keeps web and native identical). APCA (no suite uses it). A palette shift for increased contrast (only materials react; they fall back to solid).
 
 ### motion
 
-- **What it is**: The pure motion kernel, plus the calibration measured on the iPhone. Renderers drive it through an injected FrameScheduler. Side effects (haptics, commits, springs) come back as return values. The root imports no keel package. Gesture geometry, including whether an edge arms, is passed in as plain numbers and booleans.
-- **Public surface** (all neutral; `./fixtures`, `./testing`, `./testing/frame-scheduler`, `./testing/haptics`):
+- **What it is**: The pure motion kernel, plus the calibration measured on the iPhone. Renderers drive it through an injected FrameScheduler. Side effects (haptics, commits, springs) come back as return values. The root imports only result's import-free `./invariant`. Gesture geometry, including whether an edge arms, is passed in as plain numbers and booleans. `./layout` holds the neutral layout maths both renderers draw from: a sheet's frame, a swipe row's actions, a morph's stretch, content paint and hand-off, and the control lenses.
+- **Public surface** (all neutral; `./layout`, `./fixtures`, `./testing`, `./testing/frame-scheduler`, `./testing/haptics`):
 ```ts
 export type SpringParams = readonly [response: number, damping: number];
+export interface SpringState { readonly x: number; readonly v: number }            // value and units/s
 export function stepSpring(s: SpringState, target: number, p: SpringParams, dtMs: number): SpringState;
-export function isSettled(s: SpringState, target: number, eps?: number): boolean;
+export function isSettled(s: SpringState, target: number, eps?: number): boolean;  // |x − target| ≤ eps, |v| ≤ 100·eps
+export const SETTLE_EPS = 0.01;                                                   // isSettled's and runSpring's default eps
 export function springEasing(p: SpringParams, samples?: number): { easing: string; durationMs: number }; // CSS linear()
 export function rubberBand(overshoot: number, dimension: number, stiffness?: number): number;
 export function projectRest(position: number, velocity: number, tau?: number): number;
-export function createVelocityTracker(windowMs?: number): VelocityTracker;
+export function createVelocityTracker(windowMs?: number): VelocityTracker;     // add(x, y, tMs), reset(), velocity(tMs): { x, y } in px/s
+export interface DetentInput { position: number; velocity: number; detents: readonly number[]; dismissAt: number;
+  dismissible: boolean; onePerFlick?: boolean }                                 // positions grow toward dismissal
 export function detentOnRelease(i: DetentInput): { readonly to: number } | { readonly to: "dismiss" };
-export function sheetDrag(i: { start: number; delta: number; detents: readonly number[] }): number;
+export function sheetDrag(i: { start: number; delta: number; detents: readonly number[]; dimension: number }): number;
+export function sheetSettleSpring(from: number, to: number | "dismiss" | "minimize"): SpringParams; // sheetUp, sheetBack, sheetDismiss or sheetMinimize; another string throws
+export function peekPresentation(phone: boolean, contentHeight: number, viewportHeight: number): "popover" | "sheet"; // sheet past PEEK_SHEET_FRAC
 export type SwipePhase = "idle" | "undecided" | "tracking" | "armed" | "open" | "settling" | "committed";
+export type SwipeEvent = { kind: "down"; x; y } | { kind: "move"; x; y; shown } | { kind: "up"; vx; shown }
+  | { kind: "cancel" } | { kind: "close" } | { kind: "settled" } | { kind: "reset" };   // shown: the row's drawn offset
+export type SwipeEffect = { kind: "claim" } | { kind: "follow"; to; spring } | { kind: "settle"; to; spring; velocity }
+  | { kind: "haptic"; haptic: HapticKind } | { kind: "commit"; side: SwipeSide };    // springs as SpringParams values
+export interface SwipeGeometry { width: number; lead?: { rest: number; edge: boolean }; trail?: { rest: number; edge: boolean } }
+  // until width is measured (0, negative or not finite) no edge arms or commits; the row tracks and opens
+export const SWIPE_IDLE: SwipeState;
 export function swipeStep(s: SwipeState, e: SwipeEvent, g: SwipeGeometry): { state: SwipeState; effects: readonly SwipeEffect[] };
 export const PRESS_KINDS = ["control", "row", "lens"] as const; export type PressKind = (typeof PRESS_KINDS)[number];
 export function pressFrame(kind: PressKind, size: { w: number; h: number }, heldMs: number): { scale: number; highlight: number };
-export function morphPlan(from: Rect, to: Rect, dir: "open" | "close"): MorphPlan;
-export * as calibration from "./calibration"; // named springs; SWIPE_ARM 0.62, GESTURE_SLOP 10, SWIPE_FLING_V 1000,
-                                               // SHEET_FLING_V 800, LONG_PRESS_MS 370 — each labelled measured or tuned
+export function bloomReach(w: number, h: number, x: number, y: number): number;  // a row's press bloom: farthest corner × BLOOM.reachPad
+export interface Rect { x: number; y: number; w: number; h: number; r?: number }
+export function morphPlan(from: Rect, to: Rect, dir: "open" | "close", kind?: MorphKind): MorphPlan; // kind defaults to "menu"
+export function morphBox(plan: Pick<MorphPlan, "anchor">, c: MorphChannels): Required<Rect>; // anchor kept, radius concentric
+export function retargetAnchor(box: Rect, v: MorphVelocity, from: readonly [fx, fy], to: readonly [fx, fy]): { ax; ay; vax; vay };
+  // a morph retargeted mid-flight: the box does not jump and every edge keeps its speed
+export * as calibration from "./calibration"; // SWIPE_ARM 0.62, GESTURE_SLOP 10, SWIPE_FLING_V 1000, SHEET_FLING_V 800,
+  // LONG_PRESS_MS 370, LONG_PRESS_CLICK_EAT_MS 450, JUST_DRAGGED_MS 60, WHEEL_SETTLE_MS 140, PEEK_SHEET_FRAC 1/3,
+  // MORPH_HANDOFF 0.3 and the other thresholds; SPRINGS (with the bloom's and a tile column's); the tables PRESS, BLOOM,
+  // MORPH_KINDS and MORPHS (open and close tuned separately), SHEET_FRAME, SWIPE_ACTIONS, STRETCH, SEGMENT_LENS,
+  // SWITCH_LENS and CHIP_SELECT. Each value is labelled measured or tuned: BASIS, SPRING_BASIS and TABLE_BASIS, each total
 export interface FrameScheduler { now(): number; request(cb: (tMs: number) => void): () => void }
-export type HapticKind = "arm" | "commit" | "longPress" | "selection";
+export const HAPTIC_KINDS = ["arm", "commit", "longPress", "selection"] as const; export type HapticKind = (typeof HAPTIC_KINDS)[number];
 export interface Haptics { play(kind: HapticKind): void }
-export function runSpring(scheduler: FrameScheduler, apply: (x: number) => void, x0: number): SpringRunner;
-// ./fixtures   golden JSON traces + kernelContract: Contract<KernelFunctions> (coverage both ways)
-// ./testing    frameSchedulerContract, hapticsContract, describeFrameSchedulerConformance(make, api), describeHapticsConformance(make, api)
+export function runSpring(scheduler: FrameScheduler, apply: (x: number) => void, x0: number): SpringRunner; // to, jump, stop
+  // apply may call to, jump or stop: one frame chain at most, and an onRest stays with its own target;
+  // x0 is not applied: the first apply comes on the first frame after a to, or from a jump
+// ./layout     SHEET_DETENTS = ["medium", "large"] as const, type SheetDetent; SWIPE_ACTION_SHAPES = ["circle", "capsule", "pad"] as const,
+//              type SwipeActionShape; floatGap, largeTop, mediumTop, detentTop(detent, vp), detentFrame(y, tops, vp): SheetFrame, scrimFor;
+//              swipeActionSize(height, shape?), swipeRest, swipeActionLayout, swipeBlockRest, swipeBlockLayout;
+//              stretchTarget(speed), stretchMatrix(dx, dy, s), contentPaint(v, tuning), morphHandoffOpacity(box, source, landed);
+//              segmentFrame, switchStretch, chipSelectFrame. Their tables are in calibration.
+// ./fixtures   golden traces as plain JSON data, KERNEL, kernelCoverage, and kernelContract: Contract<KernelFunctions> (coverage both ways)
+// ./testing    frameSchedulerContract: Contract<FrameSchedulerSubject>, liveFrames(scheduler), hapticsContract,
+//              describeFrameSchedulerConformance(make, api), describeHapticsConformance(make, api)
+//              FrameSchedulerSubject = { scheduler; nextFrame(): Promise<void> }: a fake advances, liveFrames waits
 // ./testing/frame-scheduler  fakeScheduler({ now? }): FrameScheduler & { advance(ms, frameMs?): void }
+//                            frames on a frameMs grid, part frames carried over; a cancel reaches the running frame
 // ./testing/haptics          recordingHaptics(): Haptics & { readonly played: readonly HapticKind[] }
 ```
-- **Depends on**: no keel package at the root. contract-kit is used only by `./fixtures` and `./testing`.
-- **Injected seams**: FrameScheduler (rAF on the web, a Reanimated frame callback on native). Haptics (navigator.vibrate on the web, expo-haptics on native).
-- **Conformance kit**: `kernelContract` replays every golden trace (swipe commit, rest, fling, disarm, a confirm edge that never arms, detent releases, spring samples, rubber band). It fails on a fixture with no function and on a function with no fixture. The seam contracts cover cancel-before-fire, monotonic frame timestamps and play-never-throws.
+- **Depends on**: result (InvariantError, from the import-free `./invariant`, the root's only import). contract-kit, an optional peer, is used only by `./fixtures` and `./testing`.
+- **Injected seams**: FrameScheduler, seam id `frame-scheduler` (rAF on the web, a Reanimated frame callback on native). Haptics, seam id `haptics` (navigator.vibrate on the web, expo-haptics on native). The manifest lists both under `keel.seams`, and each contract carries its id.
+- **Errors**: a value outside a closed set (a swipe event kind, a morph kind or direction, a press kind, a sheet detent, a swipe-action shape or a `sheetSettleSpring` target string other than "dismiss" and "minimize", from an untyped caller, a bug) throws `InvariantError` from result's `./invariant`, the root's only import, naming it. A non-finite number throws `InvariantError` the same way wherever the kernel would carry it forward into later state or effects: a swipe event's x, y, shown or vx, `sheetSettleSpring`'s from and numeric to, a velocity sample, and `runSpring`'s x0, target, velocity, jump, response, damping and eps; `runSpring.to` also refuses a response or eps that is not above 0 and a negative damping. A row width that is not finite is not an error: it counts as unmeasured.
+- **Conformance kit**: `kernelContract` replays every golden trace of the root and `./layout` (swipe commit, rest, fling, disarm, a confirm edge that never arms, every binding swipe threshold at its boundary, a row not yet measured, detent releases and settle springs, spring samples, rubber band, morph plans, boxes and retargets, sheet frames, swipe action layouts, stretch, content paint, hand-off and the lenses). It fails on a fixture with no function and on a function with no fixture. The seam contracts cover cancel-before-fire, a cancel by an earlier callback of the same frame, monotonic frame timestamps and play-never-throws.
 - **Lineage**:
-  - mobile-code `core/src/motion/{constants,spring,physics,velocity,detents,swipe,press,morph}.ts`, `core/test/fixtures.test.ts`: the whole kernel, its calibration, two-way fixture coverage, (response, damping) springs and separate open and close morph tuning are kept. Fixed: swipe.ts and primitives.ts imported each other in a cycle, component-named springs sat in kernel types, and web helpers sat in the kernel (they move to ui-web).
-- **Not included**: per-theme gesture motion (measured thresholds are binding). Animation drivers (renderers own them). zod, and helpers for reduced motion (that is renderer code).
+  - mobile-code `core/src/motion/{constants,spring,physics,velocity,detents,swipe,press,morph,lens}.ts`, `core/fixtures/motion`, `core/test/fixtures.test.ts`: the whole kernel, its calibration, the layout maths, two-way fixture coverage and its golden values, (response, damping) springs and separate open and close morph tuning are kept. Fixed: swipe.ts and primitives.ts imported each other in a cycle, component-named springs sat in kernel types (a released sheet's spring now comes back as parameters), a row width that was never measured was caught only by a schema, and web helpers sat in the kernel (they move to ui-web).
+- **Not included**: per-theme gesture motion and per-call threshold overrides (measured thresholds are binding). Animation drivers (renderers own them). zod, and helpers for reduced motion (that is renderer code). Haptic vibration durations stay in the web renderer: they feed navigator.vibrate, while native haptics take kinds, so they are not shared.
 
 ### icons
 
 - **What it is**: Glyphs as path data on a 24-unit grid, with a closed generic base set. `defineIcons` lets a project close its own set on top of the base set. The web draws inline SVG and native draws react-native-svg, both from the same data. A theme sets only the stroke.
-- **Public surface** (`.` neutral; `./lucide` neutral, optional lucide peer):
+- **Public surface** (`.`, `./lucide` and `./testing` neutral; `./lucide` takes an optional lucide peer):
 ```ts
+// Every shape is stroked with round caps and joins; fill "current" fills it with the current colour instead, unstroked.
 export type IconShape = { readonly d: string; readonly fill?: "none" | "current" }
   | { readonly circle: readonly [cx: number, cy: number, r: number]; readonly fill?: "none" | "current" };
 export interface IconGlyph { readonly grid: 24; readonly shapes: readonly IconShape[] }
-export const BASE_ICON_IDS = ["add","archive","arrow-left","arrow-right","arrow-up","attach","calendar","check","check-circle",
+export const BASE_ICON_IDS = ["add","archive","arrow-down","arrow-left","arrow-right","arrow-up","attach","calendar","check","check-circle",
   "chevron-down","chevron-left","chevron-right","chevron-up","clock","close","copy","delete","download","edit","error",
   "filter","home","info","link","lock","menu","more","pin","unpin","refresh","search","send","settings","share","sort",
   "star","stop","upload","user","warning","mic","image","external","undo"] as const;
 export type BaseIconId = (typeof BASE_ICON_IDS)[number];
 export const BASE_ICONS: Readonly<Record<BaseIconId, IconGlyph>>;
 export interface IconSet<Id extends string> { readonly ids: readonly Id[]; readonly glyphs: Readonly<Record<Id, IconGlyph>> }
-export function defineIcons<const T extends Record<string, IconGlyph>>(extra: T): IconSet<BaseIconId | (keyof T & string)>;
+export function defineIcons<const T extends Record<string, IconGlyph>>(extra: T & { readonly [K in keyof T as K extends number | `${number}` ? K : never]: never }): IconSet<BaseIconId | (keyof T & string)>;
+// base ids first, then the extra ids in written order; an extra glyph under a base id redraws it in the base id's place.
+// An id that reads as a number is a type error: JavaScript lists such keys first, so their written order is lost.
 export const ICON_STROKES = { light: 1.5, regular: 1.75, bold: 2.25 } as const; export type IconStroke = keyof typeof ICON_STROKES;
 // ./lucide
-export function fromLucide(node: readonly [tag: string, attrs: Record<string, string>][]): IconGlyph;
+export function fromLucide(node: readonly (readonly [tag: string, attrs: Readonly<Record<string, string | number | undefined>>])[]): IconGlyph;
+// rect, line, ellipse, polyline and polygon become paths; any other element or fill, or a size that is not positive, throws InvariantError.
+// lucide strokes filled children too: a filled circle grows by half its stroke width (2 by default) to keep its drawn size;
+// a filled child with stroke "none" keeps its outline; any other filled, stroked shape throws InvariantError.
+// ./testing
+export const iconSetContract: Contract<IconSet<string>>; export function describeIconSetConformance(make, api, o?): void;
 ```
-- **Depends on**: no keel package. lucide is an optional peer, used only by `./lucide`.
+- **Depends on**: no keel package at the root. contract-kit is an optional peer, used only by `./testing`; result (InvariantError) is an optional peer, used only by `./lucide`. lucide is an optional peer, used only by `./lucide`, and is never imported: callers pass its nodes.
 - **Injected seams**: the project's extra glyphs, passed through defineIcons.
-- **Conformance kit**: every id has a glyph, every path parses and stays inside the grid, and no two ids share identical shapes. The renderers' Icon cases render every glyph and check aria-hidden.
+- **Conformance kit**: `iconSetContract` (id `icon-set`): every id is listed once and has a glyph of its own, every glyph is on the grid with at least one shape, every path parses under SVG's grammar and draws something (a lone moveto draws nothing) and stays inside the grid (exact curve and arc extremes), and no two ids share identical shapes. Inside the grid bounds a shape's geometry, not its stroke, whose weight the theme picks later; the base set alone keeps 1.5 units clear of the edge, checked by the package's own tests, and a project set is not held to that. Malformed glyphs from untyped code are reported by id, never thrown. The renderers' Icon cases render every glyph and check aria-hidden.
 - **Lineage**:
   - mobile-code `core/src/design/primitives.ts` ICON_IDS, `web/src/ui/Icon.tsx` PATHS: the closed enum and the rules "a skin never swaps the set" and "decorative icons are aria-hidden" are kept. Fixed: product words in the ids, and paths that lived in a DOM file.
 - **Not included**: per-theme icon sets.

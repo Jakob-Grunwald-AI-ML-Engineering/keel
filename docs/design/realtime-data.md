@@ -8,7 +8,7 @@ Code blocks leave out the npm scope. It is configured once in dev-config.
 
 | Package | Layer | Wave | Purpose |
 |---|---|---|---|
-| cron | foundation | 2 | Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slot keys. |
+| cron | foundation | 2 | Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slots in a range, slot keys. |
 | event-log | core | 3 | Sequenced per-scope log contract, hub, reader rules, createSink, event-type registry, and ./feed with LogRow, LogFeed and changesToRows. |
 | pg-kit | adapter | 3 | Postgres runtime: guarded pools, retrying connect, RLS scoping, runtime-role check, migrations under an advisory lock, listen, Queryable, rolesManifest. |
 | file-store | adapter | 3 | Atomic file replacement behind an fs seam, and schema-validated versioned JSON documents for apps without a database. |
@@ -28,24 +28,26 @@ Code blocks leave out the npm scope. It is configured once in dev-config.
 ```ts
 import type { Result, Failures, FailureOf } from "result";
 export const CronFailures: Failures<{ field_count: { field?: number }; syntax: { field?: number }; out_of_range: { field?: number };
-  bad_step: { field?: number }; unsupported: { field?: number }; bad_zone: { field?: number } }>;   // field: exact-optional
+  bad_step: { field?: number }; unsupported: { field?: number }; bad_zone: { field?: number } }>;   // field: exact-optional, 0-based
+                                                         // bad_zone is made by callers that check a zone (jobs' dueSlots)
 export type CronFailure = FailureOf<typeof CronFailures>;
 export interface CronSpec { readonly source: string; readonly fields: readonly [ReadonlySet<number>, ReadonlySet<number>,
   ReadonlySet<number>, ReadonlySet<number>, ReadonlySet<number>]; readonly domRestricted: boolean; readonly dowRestricted: boolean }
 export function parseCron(expr: string): Result<CronSpec, CronFailure>;
-export function isTimeZone(zone: string): boolean;
-export function nextAfter(spec: CronSpec, afterMs: number, zone: string): number | null;   // null past an 8-year horizon
-export function latestSlot(spec: CronSpec, nowMs: number, o: { lookbackMs: number; zone: string }): number | null;
-export function slotsBetween(spec: CronSpec, fromMs: number, toMs: number, o: { zone: string; limit: number }): number[];
-export function slotKey(name: string, slotMs: number): string;
+export function isTimeZone(zone: string): boolean;                                        // fixed offsets such as "+01:00" are refused
+export function nextAfter(spec: CronSpec, afterMs: number, zone: string): number | null;   // strictly after; null past an 8-year horizon
+export function latestSlot(spec: CronSpec, nowMs: number, o: { lookbackMs: number; zone: string }): number | null;  // in [now - lookback, now]
+export function slotsBetween(spec: CronSpec, fromMs: number, toMs: number, o: { zone: string; limit: number }): number[];  // (from, to]
+export function slotKey(name: string, slotMs: number): string;                            // "<name>@<ISO-8601 UTC>"
 ```
+  A day field is restricted when it is anything but a bare `*`. `unsupported` is reserved for the named features the package chose not to support (@ shortcuts, month and day names, L/W/#, `?`) and for a reversed range such as `5-1`; any other unreadable item, a token that is not a plain decimal number included, is `syntax`. Times are supported within ±(8.64e15 ms − 2,931 days), the Date range less room for the 8-year search, and every slot returned lies inside it; a lookback reaching before the range stops at its start. A zone that `isTimeZone` refuses, a time that is not finite or lies outside the range, a negative lookback or a fractional limit is a bug and throws `InvariantError`.
 - **Depends on**: result (zod as a peer).
-- **Injected seams**: none. The zone is always passed in.
-- **Conformance kit**: table tests: steps, ranges, lists, either-day matching, Feb 29, DST cases in two zones, every failure kind, agreement between both source copies in UTC, and a property test that nextAfter(latestSlot(t)) > t.
+- **Injected seams**: none. The zone is always passed in. With no seam there is no `./testing` subpath.
+- **Conformance kit**: table tests: steps, ranges, lists, either-day matching, Feb 29, DST cases in two zones, every failure kind, agreement between both source copies in UTC, both ends of the supported range, and a property test that nextAfter(latestSlot(t)) > t. A reference test reads offset changes minute by minute in zones 12-14 hours from UTC, across skipped days and across a clock set back over midnight.
 - **Lineage**:
   - mobile-code `core/src/run/cron.ts`: keeps the closed syntax, null instead of a wrong time, and the 8-year horizon. Fixes the fixed UTC offset that was wrong across DST.
-  - nestfinder `packages/data/src/cron.ts`, `schedules.ts`: keeps latestSlot with a lookback and '5/10' meaning from 5 to the end. Fixes a UTC-only second copy of the parser.
-- **Not included**: seconds, names, @macros and L/W/#, because no schedule in any repository uses them. No cron daemon: jobs' ticker fires slots.
+  - nestfinder `packages/data/src/cron.ts`, `schedules.ts`: keeps latestSlot with a lookback and '5/10' meaning from 5 to the end. Fixes a UTC-only second copy of the parser. Changes the window from one starting at `now` floored to the minute to exactly `[now - lookback, now]`; nestfinder's switch adds one minute to its lookback to keep its tolerance.
+- **Not included**: seconds, names, @macros and L/W/#, because no schedule in any repository uses them. No cron daemon and no clock: a ticker fires slots, jobs' ticker or the caller's own loop over base's `every`.
 
 ### event-log
 
@@ -622,7 +624,7 @@ Defined here and imported elsewhere:
   - ./roles has `RoleSpec`, `GrantSpec`, `rolesManifest` and `rolesManifestSchema`. The k3s publish workflow consumes the manifest JSON.
 - **file-store**: `writeFileAtomic`, `quarantine`, `FileFailures` and `FileFailure`, used by cli-pin and galley's Markdown notes. Also `jsonDocument`, `DocFailures`, `DocFailure` and `LineEvent`.
 - **sqlite-kit**: `openDatabase`, `migrate`, `SqliteMigration`, `SqliteFailures` and `SqliteFailure`, used by auth and auth-passkey's ./stores/sqlite. Also `WriteGate` and `catalogSnapshot`.
-- **cron**: `CronSpec`, `CronFailures`, `CronFailure`, `parseCron`, `nextAfter`, `latestSlot` and `slotKey`.
+- **cron**: `CronSpec`, `CronFailures`, `CronFailure`, `parseCron`, `isTimeZone`, `nextAfter`, `latestSlot`, `slotsBetween` and `slotKey`.
 - **jobs**: `Schedule`, `DueSlot`, `dueSlots`, `startTicker`, `LEASE_OUTCOMES`, `Leased`, `LeaseStore`, `JobContext` and `runLeases`.
 
 Imported from other domains:
@@ -643,7 +645,7 @@ Imported from other domains:
 - **Migration runner and planes**: two runners on a barrier, ten concurrent openPlane calls, lock_timeout under a held lock, INVALID index reporting, and template clone time.
 - **event-log-file on local-path volumes**: append plus fsync latency, compaction time at 10k and 100k entries, and recovery after kill -9 during an append and during a compaction.
 - **Node floor for node:sqlite**: the CI floor leg runs sqlite-kit's and event-log-sqlite's suites without flags and records the lowest passing Node version; each package keeps the default floor if >=22.18.0 passes.
-- **Cron DST**: compare 8 years of transitions in two zones against an independent implementation.
+- **Cron DST**: compare 8 years of transitions in two zones against an independent implementation. Done: cron's `test/reference.test.ts` checks every transition from 2026 to 2033 in Europe/Berlin, America/New_York and Pacific/Auckland, and the day-long jumps of Pacific/Kiritimati, Pacific/Apia and America/Sitka, against a minute-by-minute reading, and agrees.
 - **Hub fan-out**: 200 subscribers on one scope with one stalled. The others must keep p99 under 100 ms, and the stalled one must be dropped at maxQueued.
 
 ## Open decisions

@@ -6,7 +6,15 @@
   "changelog": "@changesets/cli/changelog",
   "commit": false,
   "ignore": [],
-  "fixed": [["@keel-kit/contract-kit", "@keel-kit/result"]],
+  "fixed": [
+    [
+      "@keel-kit/base",
+      "@keel-kit/contract-kit",
+      "@keel-kit/cron",
+      "@keel-kit/log",
+      "@keel-kit/result"
+    ]
+  ],
   "linked": [],
   "updateInternalDependencies": "patch",
   "privatePackages": { "version": true, "tag": true },

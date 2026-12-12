@@ -1,0 +1,112 @@
+{
+  "name": "@keel-kit/log",
+  "version": "0.0.0",
+  "description": "The one Logger seam, the only redaction in keel, and a pino adapter with request and job context.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/log"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./redact": {
+      "keel-source": "./src/redact.ts",
+      "types": "./dist/redact.d.ts",
+      "default": "./dist/redact.js"
+    },
+    "./pino": {
+      "keel-source": "./src/pino.ts",
+      "types": "./dist/pino.d.ts",
+      "default": "./dist/pino.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/logger": {
+      "keel-source": "./src/testing/logger.ts",
+      "types": "./dist/testing/logger.d.ts",
+      "default": "./dist/testing/logger.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./redact": {
+        "types": "./dist/redact.d.ts",
+        "default": "./dist/redact.js"
+      },
+      "./pino": {
+        "types": "./dist/pino.d.ts",
+        "default": "./dist/pino.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/logger": {
+        "types": "./dist/testing/logger.d.ts",
+        "default": "./dist/testing/logger.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "foundation",
+    "platforms": {
+      ".": "neutral",
+      "./redact": "neutral",
+      "./pino": "node",
+      "./testing": "neutral",
+      "./testing/logger": "neutral"
+    },
+    "seams": [
+      "logger"
+    ],
+    "fixedGroup": "foundation"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/contract-kit": "workspace:^",
+    "pino": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "pino": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "pino": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
