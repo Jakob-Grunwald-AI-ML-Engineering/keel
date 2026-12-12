@@ -29,7 +29,7 @@ Pin exact versions in applications. Available once keel's packages are published
 | `./biome.json` | Formatter only: 2 spaces, line width 100, double quotes, organised imports; Markdown is left as written |
 | `./renovate.json` | Self-run Renovate: exact pins, caret peer ranges widened on a new major, actions pinned by commit SHA, a one-day release age |
 | `./pnpm-settings.yaml` | Supply-chain settings for `pnpm-workspace.yaml` |
-| `./keel.json` | `{ "scope": "@keel-kit" }` |
+| `./keel.json` | The publisher, set once: `scope` (`@keel-kit`), `author` and `repository`. Every package manifest repeats `author` and `repository`, with its own `directory` |
 
 Extend them like this:
 

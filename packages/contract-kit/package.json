@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "description": "The one conformance-kit form: a contract of named cases, run against any implementation under Vitest or node:test.",
   "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/contract-kit"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [

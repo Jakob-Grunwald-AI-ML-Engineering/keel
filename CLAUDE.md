@@ -33,7 +33,8 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   add `.node-version`, `.npmrc` or a `packageManager` field.
 - Every dependency comes from the catalog in `pnpm-workspace.yaml` (`catalogMode: strict`); peers use
   `catalog:peers`. Its settings block is a copy of `packages/dev-config/pnpm-settings.yaml`; change both.
-- Package names use the scope in `packages/dev-config/keel.json`. Export entries list `keel-source` first, and
+- Package names use the scope in `packages/dev-config/keel.json`, and every package manifest repeats its
+  `author` and `repository`. Export entries list `keel-source` first, and
   `publishConfig.exports` repeats them without it. Each package `tsconfig.json` sets
   `customConditions: ["keel-source"]`. A package with a neutral root keeps it neutral through its own
   `.oxlintrc.json`; the layout is in `packages/dev-config/README.md`.
