@@ -3,10 +3,11 @@
 import { describe, expect, it } from "vitest";
 import * as first from "../src/index.ts";
 
-type Module = typeof first;
+type Module = typeof import("../src/invariant.ts");
 
-// A query string makes the loader evaluate the module again, as a separate copy.
-const secondCopy = "../src/index.ts?copy=second";
+// A query string makes the loader evaluate the module again, as a separate copy. The error lives in
+// ./invariant, so that is the module to copy.
+const secondCopy = "../src/invariant.ts?copy=second";
 const loadSecondCopy = async (): Promise<Module> => await import(/* @vite-ignore */ secondCopy);
 
 describe("isInvariantError across module copies", () => {

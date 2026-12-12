@@ -4,7 +4,7 @@ A toolkit of small packages for AI-centred web and phone apps, built in waves. S
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
 tracked in GitHub Issues and the project board. Built so far, none published: `dev-config`, `result`,
-`contract-kit`.
+`contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`.
 
 ## This repository is public
 

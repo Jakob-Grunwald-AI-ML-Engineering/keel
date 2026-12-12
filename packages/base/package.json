@@ -1,0 +1,166 @@
+{
+  "name": "@keel-kit/base",
+  "version": "0.0.0",
+  "description": "The injected primitives every keel package takes instead of globals: time, randomness, ids, backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a warm-resource pool, machine paths, and the only fakes of these seams.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/base"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./pool": {
+      "keel-source": "./src/pool.ts",
+      "types": "./dist/pool.d.ts",
+      "default": "./dist/pool.js"
+    },
+    "./paths": {
+      "keel-source": "./src/paths.ts",
+      "types": "./dist/paths.d.ts",
+      "default": "./dist/paths.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/clock": {
+      "keel-source": "./src/testing/clock.ts",
+      "types": "./dist/testing/clock.d.ts",
+      "default": "./dist/testing/clock.js"
+    },
+    "./testing/random": {
+      "keel-source": "./src/testing/random.ts",
+      "types": "./dist/testing/random.d.ts",
+      "default": "./dist/testing/random.js"
+    },
+    "./testing/ids": {
+      "keel-source": "./src/testing/ids.ts",
+      "types": "./dist/testing/ids.d.ts",
+      "default": "./dist/testing/ids.js"
+    },
+    "./testing/fetch": {
+      "keel-source": "./src/testing/fetch.ts",
+      "types": "./dist/testing/fetch.d.ts",
+      "default": "./dist/testing/fetch.js"
+    },
+    "./testing/event-source": {
+      "keel-source": "./src/testing/event-source.ts",
+      "types": "./dist/testing/event-source.d.ts",
+      "default": "./dist/testing/event-source.js"
+    },
+    "./testing/web-socket": {
+      "keel-source": "./src/testing/web-socket.ts",
+      "types": "./dist/testing/web-socket.d.ts",
+      "default": "./dist/testing/web-socket.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./pool": {
+        "types": "./dist/pool.d.ts",
+        "default": "./dist/pool.js"
+      },
+      "./paths": {
+        "types": "./dist/paths.d.ts",
+        "default": "./dist/paths.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/clock": {
+        "types": "./dist/testing/clock.d.ts",
+        "default": "./dist/testing/clock.js"
+      },
+      "./testing/random": {
+        "types": "./dist/testing/random.d.ts",
+        "default": "./dist/testing/random.js"
+      },
+      "./testing/ids": {
+        "types": "./dist/testing/ids.d.ts",
+        "default": "./dist/testing/ids.js"
+      },
+      "./testing/fetch": {
+        "types": "./dist/testing/fetch.d.ts",
+        "default": "./dist/testing/fetch.js"
+      },
+      "./testing/event-source": {
+        "types": "./dist/testing/event-source.d.ts",
+        "default": "./dist/testing/event-source.js"
+      },
+      "./testing/web-socket": {
+        "types": "./dist/testing/web-socket.d.ts",
+        "default": "./dist/testing/web-socket.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "foundation",
+    "platforms": {
+      ".": "neutral",
+      "./pool": "neutral",
+      "./paths": "node",
+      "./testing": "neutral",
+      "./testing/clock": "neutral",
+      "./testing/random": "neutral",
+      "./testing/ids": "neutral",
+      "./testing/fetch": "neutral",
+      "./testing/event-source": "neutral",
+      "./testing/web-socket": "neutral"
+    },
+    "seams": [
+      "clock",
+      "random",
+      "ids",
+      "fetch",
+      "event-source",
+      "web-socket"
+    ],
+    "fixedGroup": "foundation"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

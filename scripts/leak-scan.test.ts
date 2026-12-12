@@ -39,9 +39,13 @@ const code = (raw: string | undefined): string => {
 
 // Offenders for the generic rules, built so that the source text never contains one.
 const HOME = ["", "Users", "plantuser", "x"].join("/");
-const EMAIL = ["someone", "somewhere.dev"].join("@");
+const EMAIL = ["someone", "somewhere.test"].join("@");
 const KEY = ["-----BEGIN", "OPENSSH", "PRIVATE", "KEY-----"].join(" ");
 const TOKEN = ["npm", "b".repeat(36)].join("_");
+/** Filler of a given length, so token-shaped test data is assembled at run time. */
+const fill = (n: number, alphabet = "aB3dE5gH7k"): string =>
+  Array.from({ length: n }, (_, i) => alphabet.charAt(i % alphabet.length)).join("");
+const upper = (n: number): string => fill(n, "AB3DE5GH7K");
 
 await test("the envelope loads brand, vocabulary and token terms", () => {
   assert.deepEqual(terms(), {
@@ -93,8 +97,101 @@ await test("vocabulary is a token prefix across case and separators", () => {
 
 await test("leak-ok with a reason exempts vocabulary and generic rules", () => {
   assert.deepEqual(scanLine("zorblax // leak-ok: neutral word in a test", terms()), []);
-  assert.deepEqual(scanLine(`${EMAIL} leak-ok: published contact`, undefined), []);
+  assert.deepEqual(scanLine(`${EMAIL} <!-- leak-ok: published contact -->`, undefined), []);
   assert.deepEqual(scanLine("zorblax // leak-ok:", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("zorblax # leak-ok: shell comment", terms()), []);
+  assert.deepEqual(scanLine("zorblax /* leak-ok: block comment */", terms()), []);
+});
+
+await test("leak-ok exempts nothing when it is not in a comment", () => {
+  assert.deepEqual(scanLine('const s = "leak-ok: x zorblax";', terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine(`${EMAIL} leak-ok: published contact`, undefined), ["email"]);
+});
+
+await test("leak-ok inside a string, template or regex literal exempts nothing", () => {
+  assert.deepEqual(scanLine('const s = "// leak-ok: r"; zorblax', terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine('const s = "#leak-ok: r"; zorblax', terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("const s = '# leak-ok: r'; zorblax", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("const s = `# leak-ok: r`; zorblax", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("const r = /#leak-ok: r/; zorblax", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("const r = /[/]# leak-ok: r/; zorblax", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine("x.#leak-ok: r zorblax", terms()), ["vocabulary"]);
+  assert.deepEqual(scanLine(`see https://x.test/#leak-ok: r ${EMAIL}`, terms()), ["email"]);
+});
+
+await test("leak-ok counts after the literals on its line are closed", () => {
+  assert.deepEqual(scanLine('const s = "a"; zorblax // leak-ok: after the string', terms()), []);
+  assert.deepEqual(scanLine("it's zorblax # leak-ok: an apostrophe is not a quote", terms()), []);
+  assert.deepEqual(
+    scanLine("a = b / c; zorblax // leak-ok: a division is not a regex", terms()),
+    [],
+  );
+  assert.deepEqual(scanLine("/* x */ zorblax /* leak-ok: second block */", terms()), []);
+});
+
+await test("leak-ok never silences a credential or a private key", () => {
+  assert.deepEqual(scanLine(`const t = "${TOKEN}"; // leak-ok: fixture`, undefined), [
+    "credential",
+  ]);
+  assert.deepEqual(scanLine(`${KEY} # leak-ok: fixture`, undefined), ["private-key"]);
+  assert.deepEqual(scanLine(`${KEY} zorblax <!-- leak-ok: fixture -->`, terms()), ["private-key"]);
+  assert.deepEqual(scanLine(`${HOME} // leak-ok: a documented path`, undefined), []);
+});
+
+await test("the credential rule detects each listed token shape and leaves near misses alone", () => {
+  const shapes = [
+    ["ghp", fill(36)].join("_"),
+    ["gho", fill(36)].join("_"),
+    ["ghs", fill(36)].join("_"),
+    ["github", "pat", fill(82)].join("_"),
+    ["glpat", fill(20)].join("-"),
+    ["npm", fill(36)].join("_"),
+    ["AKIA", upper(16)].join(""),
+    ["ASIA", upper(16)].join(""),
+    ["xoxb", "1234567890", fill(24)].join("-"),
+    ["sk", "live", fill(24)].join("_"),
+    ["rk", "live", fill(24)].join("_"),
+    ["AIza", fill(35)].join(""),
+    ["sk", "ant", "api03", `${fill(93)}AA`].join("-"),
+    ["sk", "proj", fill(120)].join("-"),
+    ["sk", "svcacct", fill(60)].join("-"),
+  ];
+  for (const shape of shapes) {
+    assert.deepEqual(
+      scanLine(`const t = "${shape}";`, undefined),
+      ["credential"],
+      shape.slice(0, 8),
+    );
+    assert.deepEqual(
+      scanLine(`Authorization: Bearer ${shape}`, undefined),
+      ["credential"],
+      shape.slice(0, 8),
+    );
+  }
+  for (const miss of [
+    ["ghp", fill(20)].join("_"),
+    ["sk", "test", fill(24)].join("_"),
+    ["sk", fill(48)].join("-"),
+    ["AIza", fill(34)].join(""),
+    ["AIza", fill(36)].join(""),
+    ["x", "ghp", fill(36)].join("_"),
+    ["glpat", fill(12)].join("-"),
+  ]) {
+    assert.deepEqual(scanLine(miss, undefined), [], miss.slice(0, 8));
+  }
+});
+
+await test("the credential rule detects a token next to a hyphen, as a word boundary would", () => {
+  for (const line of [
+    ["token", ["ghp", fill(36)].join("_")].join("-"),
+    [["ghp", fill(36)].join("_"), "x"].join("-"),
+    ["id", ["AKIA", upper(16)].join("")].join("-"),
+    [["npm", fill(36)].join("_"), "1"].join("-"),
+    ["key", ["AIza", fill(35)].join("")].join("-"),
+    ["key", ["glpat", fill(20)].join("-")].join("-"),
+  ]) {
+    assert.deepEqual(scanLine(line, undefined), ["credential"], line.slice(0, 10));
+  }
 });
 
 await test("token matches whole tokens only, below the minimum length", () => {
@@ -119,6 +216,15 @@ await test("generic rules run without the secret and allow the documented placeh
     "pnpm add @scope/pkg@1.2.3",
   ];
   for (const line of placeholders) assert.deepEqual(scanLine(line, undefined), [], line);
+  // The shared folder under the macOS users directory, built at run time.
+  assert.deepEqual(scanLine(["", "Users", "Shared", "x"].join("/"), undefined), []);
+});
+
+await test("a home-path placeholder counts only as the whole account name", () => {
+  for (const account of ["me-jdoe", "user.jdoe", "foo-bar", "runner2"]) {
+    const line = ["", "home", account, "x"].join("/");
+    assert.deepEqual(scanLine(line, undefined), ["home-path"], line);
+  }
 });
 
 await test("a path that matches is withheld as path#N", () => {
@@ -157,6 +263,19 @@ await test("a file with many NULs is binary and still searched for brand terms i
     [{ where: "y.bin", line: 0, rule: "brand" }],
   );
   assert.deepEqual(scanBytes("z.png", header, terms()), []);
+});
+
+await test("a wide brand term in a binary file is found at an odd byte offset", () => {
+  // An even-length binary header (invalid UTF-8, many NULs), then an odd pad before the wide string.
+  const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, ...Buffer.alloc(40)]);
+  for (const pad of [1, 7, 41]) {
+    const bytes = Buffer.concat([header, Buffer.alloc(pad), Buffer.from("QuuxCorp", "utf16le")]);
+    assert.deepEqual(
+      scanBytes("x.bin", bytes, terms()),
+      [{ where: "x.bin", line: 0, rule: "brand" }],
+      `pad ${pad}`,
+    );
+  }
 });
 
 await test("lockfile integrity hashes are blanked, the same term outside a hash is caught", () => {

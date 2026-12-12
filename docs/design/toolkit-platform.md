@@ -18,11 +18,11 @@ A package's layer is at least the highest layer that any of its subpaths imports
 
 **Platforms.** The platform (`neutral | node | browser | react-native`) is declared per subpath in `keel.platforms`. A foundation or core package has a neutral root. It may add thin platform subpaths (`./node`, `./pino`, `./hono`, `./react`) that import only third-party modules and foundation or core keel packages. A `./react` subpath that imports only react counts as neutral. Packages of layer adapter, kit, surface and tooling may mix platforms per subpath (for example a `./vite` node subpath inside a browser package); each subpath's imports match its declared platform. A neutral subpath that uses `AbortSignal` or `AbortController` compiles against lib `es2024` plus `dom`, because TypeScript 7 declares them only in the DOM lib; the neutral lint preset keeps every other DOM global out of the code. Inside one package, tsc cannot keep a neutral root free of Node types while Node subpaths share its build program, because `lib` and `types` apply per program. Until toolkit-check exists, the guard is the package's `.oxlintrc.json`: it extends `oxlint-neutral` and switches the platform rules off only for the Node subpath files and the tests (the layout is in dev-config's README).
 
-**Errors.** Expected failures return `Result<T, E>`, where E is built by `defineFailures` and discriminated on `kind`. Each package declares its failures once, in the annotated form `export const XFailures: Failures<{ kindA: { field: T }; kindB: {} }> = defineFailures({ kindA: z.object({ field: z.T() }), kindB: z.object({}) })` with `export type XFailure = FailureOf<typeof XFailures>` (constant plural, type singular). The annotation names each kind's payload type and is required under isolatedDeclarations; because `Failures` is invariant in its payload map, the compiler checks it against the schemas in both directions. A kind without payload is written `{}`. A package may declare several sets, one per API family. No package redeclares kinds another package owns, and no Result error position uses an inline `{ kind }` object. Code throws only `InvariantError`, and only for bugs. The one exception is contract-kit, which depends on nothing and so throws its own `ContractDefinitionError` for a malformed contract definition (a bug in the caller's test code). A status-tagged union is allowed only where the status is domain data: WriteOutcome (`landed | duplicate | scope_gone`), agent-contract Settled, pg-kit MigrateResult and approval-gate ApplyOutcome. result's README lists them. Every HTTP error body is `result/http` ErrorBody. The drive CLI's JSON envelope is the only other wire form.
+**Errors.** Expected failures return `Result<T, E>`, where E is built by `defineFailures` and discriminated on `kind`. Each package declares its failures once, in the annotated form `export const XFailures: Failures<{ kindA: { field: T }; kindB: {} }> = defineFailures({ kindA: z.object({ field: z.T() }), kindB: z.object({}) })` with `export type XFailure = FailureOf<typeof XFailures>` (constant plural, type singular). Failure kinds are written in snake_case (`out_of_range`, `not_directory`), because a kind travels on the wire as `ErrorBody.error`. The annotation names each kind's payload type and is required under isolatedDeclarations; because `Failures` is invariant in its payload map, the compiler checks it against the schemas in both directions. A kind without payload is written `{}`. A package may declare several sets, one per API family. No package redeclares kinds another package owns, and no Result error position uses an inline `{ kind }` object. Code throws only `InvariantError`, and only for bugs. The one exception is contract-kit, which depends on nothing and so throws its own `ContractDefinitionError` for a malformed contract definition (a bug in the caller's test code). Fakes under `./testing` throw what the platform they stand in for throws (a `DOMException`, or fetch's `TypeError` for an unreachable host), so that callers' handling is tested against the real shapes. A status-tagged union is allowed only where the status is domain data: WriteOutcome (`landed | duplicate | scope_gone`), agent-contract Settled, pg-kit MigrateResult and approval-gate ApplyOutcome. result's README lists them. Every HTTP error body is `result/http` ErrorBody. The drive CLI's JSON envelope is the only other wire form.
 
 **Seams.** Dependencies come in through a deps object. Time, randomness, ids, fetch and sockets come from `base`, and logging comes as `logger?: Logger` from `log` in every package that logs. result, contract-kit, base and cron log nothing and take no logger. Only a system implementation or a `./node` entry may read `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env`. Fakes of base seams exist only in `base/testing/<seam>`, and other kits re-export them.
 
-**Conformance kits.** Every seam contract is a contract-kit `Contract<S>`. A seam-owning package exports `<seam>Contract` and a thin `describe<Seam>Conformance(make, api)` from `./testing`, and puts its fakes in `./testing/<seam>`. A wrapper takes `(make, api, o?)` in that order. Composing owners' fakes into one instance is allowed and is not defining a fake. A suite that needs a browser, a device or a real engine may accept `vitestApi` only.
+**Conformance kits.** Every seam contract is a contract-kit `Contract<S>`. contract-kit is an optional peer of every package whose `./testing` subpath imports it, never a regular dependency: an application that only runs the package does not install a test helper. A seam-owning package exports `<seam>Contract` and a thin `describe<Seam>Conformance(make, api)` from `./testing`, and puts its fakes in `./testing/<seam>`. A wrapper takes `(make, api, o?)` in that order. Composing owners' fakes into one instance is allowed and is not defining a fake. A suite that needs a browser, a device or a real engine may accept `vitestApi` only.
 
 **Naming.** Package names are kebab-case and unique across keel, under one npm scope, `@keel-kit`, that is configured once in dev-config (`keel.json`); the workspace check fails on a package name outside it. The publisher is set once in `keel.json` (scope, author, repository); each package manifest repeats `author` and `repository`, and the workspace check holds them equal to it. No project, client, machine or person name may appear in a package name, in code, schemas, defaults or fixtures; guards' leak rule enforces this.
 
@@ -32,9 +32,9 @@ A package's layer is at least the highest layer that any of its subpaths imports
 - zod 4 is a peer dependency and validates every boundary: wire, file, env, recipe and CLI JSON.
 - Packages ship compiled ESM with `.d.ts` and declaration maps, and version independently. `files` lists `dist` and `src`, so the maps resolve to the shipped source.
 - result, base, log and zod are caret peers inside keel and exact pins in apps.
-- The default engines floor is `>=22.18.0`. A package that needs a newer API raises its own floor: auth (argon2 in node:crypto), sqlite-kit, event-log-sqlite and one browser subpath (node:sqlite).
+- The default engines floor is `>=22.18.0`. A package that needs a newer API raises its own floor: auth (argon2 in node:crypto), sqlite-kit, event-log-sqlite and one browser subpath (node:sqlite). guards follows its Babel 8 dependency: `^22.18.0 || >=24.11.0`.
 - CI runs a test leg on each declared floor and on the development pin (Node 26.14.0, TypeScript 7.0.2, pnpm 11.28.2).
-- Inside the keel workspace only, exports carry the `keel-source` condition pointing at `src/*.ts`, as the first key of every export entry: with `types` first, tsc reads a stale `dist`. The condition is switched on in exactly two places: each package's `tsconfig.json` (`customConditions`) and the root `vitest.config.ts` (`ssr.resolve.conditions`, listed with Vite's defaults because the option replaces them, and inline projects with `extends: true`). The presets stay condition-free. pnpm replaces `exports` wholesale with `publishConfig.exports` when packing, so `publishConfig.exports` is a full copy of the map without the condition, and the workspace check asserts that it equals `exports` minus `keel-source`, subpath for subpath.
+- Inside the keel workspace only, exports carry the `keel-source` condition pointing at `src/*.ts`, as the first key of every export entry: with `types` first, tsc reads a stale `dist`. The condition is switched on in two places for the workspace itself: each package's tsconfig files (`customConditions` in `tsconfig.json`, and in `tsconfig.build.json` once the package imports another keel package, because the build is type-checked before any `dist` exists) and the root `vitest.config.ts` (`ssr.resolve.conditions`, listed with Vite's defaults because the option replaces them, and inline projects with `extends: true`). A test that starts a package's source in a child process sets it there as well: `--conditions=keel-source` on the Node command line (consumer-check's bins, contract-kit's node:test runner), or `resolve.conditions` in a fixture Vitest config (contract-kit). The presets stay condition-free. pnpm replaces `exports` wholesale with `publishConfig.exports` when packing, so `publishConfig.exports` is a full copy of the map without the condition, and the workspace check asserts that it equals `exports` minus `keel-source`, subpath for subpath.
 
 **Tests.** Tests live in `test/` and the file suffix selects the Vitest project: `*.test.ts`, `*.contract.test.ts` or `*.db.test.ts`. Fixed sleeps and wall-clock bounds are banned. There are no end-to-end suites.
 
@@ -49,7 +49,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | contract-kit | foundation | 1 | The one conformance-kit form: Contract<S> of named cases run by runContract under vitest or node:test. |
 | base | foundation | 2 | Json, Clock, every, Random, IdSource, BackoffPolicy, KeyedLane, Limiter, sleep, withTimeout, the fetch and socket seams, `./pool`, `./paths`, and the only fakes. |
 | guards | tooling | 2 | Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, and `./snapshot` compareSnapshot. |
-| consumer-check | tooling | 2 | The check any keel-consuming repository runs (exact pins, no local links, coherent Node and image pins, adoption file), plus the keel-link helpers. |
+| consumer-check | tooling | 2 | The check any keel-consuming repository runs (exact pins, no local links, pnpm settings against dev-config's template, coherent Node and image pins, adoption file), plus the keel-link helpers. |
 | toolkit-check | tooling | 3 | keel's own package checks: layers and per-subpath platforms, cycles, unique names, map dependencies and waves, ./testing shape, packed manifests, API diff, pins. |
 | file-lock | adapter | 3 | The one cross-process lock: pid or progress liveness, the instanceId rule, label, token release, typed denials; it never throws. |
 | ci-workflows | tooling | 4 | Reusable CI gates (node-gate with optional squawk, uv-gate), the Renovate workflow and keel's release workflow. |
@@ -84,7 +84,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
                            // the block into pnpm-workspace.yaml and a check fails on drift
 "./keel.json"              // { "scope": "@keel-kit", "author", "repository" }: the publisher, set once
 ```
-- **Depends on**: peers `typescript` 7.0.x for the tsconfig presets, and `oxlint`, `oxlint-tsgolint` and `@biomejs/biome` as optional peers for the lint and format presets, with caret ranges from keel's `peers` catalog. Type-aware lint does not use the installed `typescript`: `oxlint-tsgolint` bundles its own compiler. **Injected seams**: none. Consumers add DOM lib, jsx and paths locally, and the presets never name a project path or an export condition. **Conformance kit**: `test/presets.test.ts` compiles and lints fixtures and checks three outcomes: an enum fails under erasableSyntaxOnly; an extensionless relative import fails under node-app.json but passes under app.json; and `node:fs` or `document` fails under oxlint-neutral. A fourth fixture proves type-aware lint is on: a floating promise across a `keel-source` import must be reported, because without type information the rule passes silently. `test/pnpm-settings.test.ts` fails when keel's `pnpm-workspace.yaml` drifts from the template or an `allowBuilds` entry lacks a boolean or a reason; consumer-check carries the same check to consumers.
+- **Depends on**: peers `typescript` 7.0.x for the tsconfig presets, and `oxlint`, `oxlint-tsgolint` and `@biomejs/biome` as optional peers for the lint and format presets, with caret ranges from keel's `peers` catalog. Type-aware lint does not use the installed `typescript`: `oxlint-tsgolint` bundles its own compiler. **Injected seams**: none. Consumers add DOM lib, jsx and paths locally, and the presets never name a project path or an export condition. **Conformance kit**: `test/presets.test.ts` compiles and lints fixtures and checks three outcomes: an enum fails under erasableSyntaxOnly; an extensionless relative import fails under node-app.json but passes under app.json; and `node:fs` or `document` fails under oxlint-neutral. A fourth fixture proves type-aware lint is on: a floating promise across a `keel-source` import must be reported, because without type information the rule passes silently. The comparison of a workspace with the template, and the rule that an `allowBuilds` entry carries a boolean and a reason, are owned by consumer-check; its test holds keel's own `pnpm-workspace.yaml` to the template.
 - **Lineage**:
   - nestfinder `tsconfig.base.json`: keeps the strict core. It is split into lib, node-app and app presets, gains erasableSyntaxOnly, and drops customConditions.
   - The platform repository's server launchers: their nodenext type-stripping setup becomes node-app.json.
@@ -99,7 +99,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 
 ### result
 
-- **What it is**: result is the error model for every keel package. Failure kinds carry typed payloads, are declared once per package, and serialize without their cause. `./http` is the only HTTP error envelope. The README lists the four permitted status unions (WriteOutcome, Settled, MigrateResult, ApplyOutcome) and the declaration convention above.
+- **What it is**: result is the error model for every keel package. Failure kinds carry typed payloads, are declared once per package, and serialize without their cause. `./http` is the only HTTP error envelope, and `./invariant` carries the error for bugs without zod. The README lists the four permitted status unions (WriteOutcome, Settled, MigrateResult, ApplyOutcome) and the declaration convention above.
 - **Public surface**:
 ```ts
 export interface FailureBase<K extends string = string> { readonly kind: K; readonly message: string; readonly cause?: unknown }
@@ -138,6 +138,8 @@ export class InvariantError extends Error {
 export function isInvariantError(e: unknown): e is InvariantError;      // brand Symbol.for("result.InvariantError")
 export function invariant(condition: unknown, message: string): asserts condition;
 export function assertNever(value: never, context?: string): never;
+// ./invariant (neutral, imports nothing): InvariantError, isInvariantError, invariant and assertNever again,
+// for code that must not load zod (tokens ./color, icons ./lucide).
 
 // ./http (neutral)
 export interface ErrorBody { readonly error: string /* failure kind */; readonly message?: string; readonly requestId?: string;
@@ -214,7 +216,9 @@ export function runContract<S>(contract: Contract<S>, make: () => S | Promise<S>
 ```ts
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export type JsonObject = { [k: string]: Json };  export type Cancel = () => void;
+/** setTimeout calls fn once, never synchronously and never before ms; negative or NaN counts as 0, Infinity never fires. */
 export interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
+/** A delay past the platform timer limit (2^31 - 1 ms) is waited out in steps, so it never fires early. */
 export function systemClock(o?: { unref?: boolean }): Clock;
 /** Single-flight: a tick still running when the next is due is skipped, never stacked. A rejection goes to onError (default: rethrown asynchronously). */
 export function every(clock: Clock, ms: number, fn: () => void | Promise<void>,
@@ -225,8 +229,10 @@ export function randomToken(random: Random, bytes?: number /* 32 */): string;   
 export function randomInt(random: Random, maxExclusive: number): number;
 export interface IdSource { next(): string }
 export const systemIds: IdSource;                                                // UUID v4 from systemRandom
-export interface BackoffPolicy { baseMs: number; maxMs: number; factor?: number /* 2 */;
+export interface BackoffPolicy { baseMs: number; maxMs: number /* below 2^48 */; factor?: number /* 2 */;
   jitter: "full" | "equal" | "none"; maxAttempts?: number }
+/** Delay before retry `attempt` (1-based): min(maxMs, baseMs * factor^(attempt-1)), jittered, 0 for baseMs 0 at any attempt; null when attempt > maxAttempts.
+ *  maxAttempts counts retries, not calls: maxAttempts 4 allows five calls. */
 export function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based */, random: Random): number | null;
 /** Per-key strict order; a failure never wedges the lane; idle keys are dropped. */
 export interface KeyedLane { run<T>(key: string, fn: () => Promise<T>): Promise<T>; idle(key: string): Promise<void>; readonly size: number }
@@ -243,21 +249,43 @@ export function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Pr
 export function withTimeout<T>(p: Promise<T>, ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<T, TimeoutFailure>>;
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 export const WS_STATE: { connecting: 0; open: 1; closing: 2; closed: 3 };
-export interface WebSocketLike { /* url, readyState, send, close, add/removeEventListener */ }
+export interface WebSocketLike { url; readyState: number; send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void;
+  close(code?, reason?): void; add/removeEventListener<K extends "open" | "message" | "error" | "close">(type: K, listener) }
+  // listeners read SocketMessageEvent { data } and SocketCloseEvent { code; reason; wasClean }; the platform WebSocket satisfies it
 export type WebSocketFactory = (url: string, protocols?: string | readonly string[]) => WebSocketLike;
-export interface EventSourceLike { /* url, readyState 0|1|2, close, add/removeEventListener */ }
+/** The platform WebSocket; a connection that fails before it opens (refused, unresolvable, rejected handshake)
+ *  reports error with readyState CLOSED, then one close with 1006 and wasClean false. A connection dropped after
+ *  it opened may close without a preceding error on Node 22. */
+export const systemWebSocket: WebSocketFactory;
+export interface EventSourceLike { url; readyState: number /* 0|1|2 */; close(): void;
+  add/removeEventListener(type: string, listener: (e: SourceMessageEvent /* { data; lastEventId } */) => void) }
 export type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) => EventSourceLike;
-// ./pool        class ResourcePool<R extends {close(): Promise<void>}>({clock, idleMs}): use({key, group, mint, isStale?, keepOnError?}, body),
+// ./pool        class ResourcePool<R extends {close(): Promise<void>}>({clock: Pick<Clock, "now">, idleMs}): use({key, group, mint, isStale?, keepOnError?}, body),
 //               exclusive(group, body), closeIdle(), closeGroup(g), closeAll(), warmKeys. Starts no timers; keys never exposed in errors.
+//               Groups are serialized on a KeyedLane; a key belongs to one group, and using it under another is an InvariantError.
+//               A failed close is swallowed (base logs nothing). closeAll lets calls already made run, then closes them; use or
+//               exclusive called after closeAll is an InvariantError.
 // ./paths (node) keelPaths(env: Record<string, string | undefined>, o: { home: string }): { config; state; cache }
 //               export type KeelPaths = ReturnType<typeof keelPaths>
 //               ownDir(root: string, name: string): string; ensurePrivateDir(path: string): Result<string, PathFailure>  // 0700
-//               PathFailures: Failures<{ /* ensurePrivateDir kinds */ }> = defineFailures({...})
+//               PathFailures: Failures<{ not_directory: {path: string}; unusable: {path: string; errno: PathErrno} }>
+//               PATH_ERRNOS = ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"]; empty or relative env values are ignored
 //               export type PathFailure = FailureOf<typeof PathFailures>
 // ./testing     clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract + describe<Seam>Conformance
+//               Subjects: ClockSubject {clock, pass(ms)}; FetchSubject {fetch, origin, route(method, path, handler), unreachable};
+//               WebSocketSubject {connect, url, refusedUrl, next(): Promise<WebSocketPeer>}; EventSourceSubject {connect, url, next(): Promise<EventSourcePeer>}
 // ./testing/clock        fakeClock({now?}): Clock & { advance(ms): Promise<void> /* drains microtasks */; set(ms): void; pending(): number }
+//                        advance fires due timers in order with now() at each due time; it drains by yielding one platform macrotask,
+//                        a MessageChannel message rather than a timer, so a fired timer costs microseconds, not a timer's 1 ms clamp;
+//                        overlapping advances run one after the other; advance(Infinity) is an InvariantError;
+//                        set jumps now(): a timer it made overdue fires once on the next advance, so every() resumes its cadence from the jump
 // ./testing/random seededRandom(seed)   ./testing/ids sequentialIds(prefix?)   ./testing/fetch fakeFetch({onUnhandled?: "throw"|"network-error"})
+//                        fakeFetch(): { fetch; on(method, match: path | URL | RegExp | test, handler); requests }; "throw" rejects with InvariantError
+//                        a URL match is a URL or a full URL string, compared by href; on() refuses any other string with an InvariantError
+//                        as the platform: response.url is the request URL without its fragment; an abort after the response errors the body
 // ./testing/event-source eventSourceHub({autoOpen?})   ./testing/web-socket webSocketHub()   (per-instance state, never static)
+//                        hubs: { connect; sockets | sources; last; next() }; server-side helpers (open, message | emit, serverClose, fail)
+//                        deliver asynchronously, as the platform does, and resolve once the listeners have run
 ```
 - **Machine paths**: `keelPaths` resolves each root in order:
   - config: `$KEEL_CONFIG_HOME`, then `$XDG_CONFIG_HOME/keel`, then `~/.config/keel`;
@@ -265,13 +293,14 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
   - cache: `$KEEL_CACHE_HOME`, then `$XDG_CACHE_HOME/keel`, then `~/.cache/keel`.
 
   Defaults always come from keelPaths. An explicit directory a caller supplies (for example an image build's cache directory) may lie outside the keel roots.
-- **Depends on**: result, plus contract-kit for `./testing` only. **Injected seams**: base defines them all (clock, random, ids, fetch, event-source, web-socket), and `keel.seams` lists exactly these. **Conformance kit**: `test/*.contract.test.ts` runs every contract against both the system implementation and the fake. That covers Node's WebSocket and fetch against a local server, and EventSource where the runtime has it, on Node 22.18 and 26. The fakes must show the same readyState transitions and event order as the real implementations. Table tests check:
+- **Depends on**: result (caret peer), zod (peer, for the failure sets), plus contract-kit for `./testing` only (optional peer). **Injected seams**: base defines them all (clock, random, ids, fetch, event-source, web-socket), and `keel.seams` lists exactly these. **Conformance kit**: `test/*.contract.test.ts` runs every contract against both the system implementation and the fake. That covers systemWebSocket and Node's fetch and EventSource against a local server, on Node 22.18 and 26. Node 22 fires `error` for a refused WebSocket connection and never fires `close`, so systemWebSocket reports readyState CLOSED from the error on, discards send and close there, dispatches close 1006 one macrotask after an error the platform leaves unclosed, drops a late native close, and passes a platform that closes on its own through unchanged. Node's fetch and EventSource meet their contracts as they are on both versions, so their system implementation is the platform's own. Node 22.18 and 26 have EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the contract project; the real EventSource run is never skipped, and a runtime without it fails the file. The fakes must show the same readyState transitions and event order as the real implementations. Table tests check:
   - backoff caps, each jitter mode at seeded values, and `null` past maxAttempts;
   - that `every` skips a slow tick;
   - that a rejected lane run leaves the next one unaffected;
   - that the limiter never exceeds concurrency and returns `busy` beyond maxQueue;
-  - the session-pool cases;
-  - the `keelPaths` precedence.
+  - the pool cases;
+  - the `keelPaths` precedence;
+  - that systemWebSocket, over a platform socket that never closes after an error, reports CLOSED and discards send and close from the error on, closes once with 1006, forwards a late native close at most once, and reaches close listeners added before and after the error.
 - **Lineage**:
   - mobile-code `server/src/transcripts/write-lane.ts`: keeps the chain on a settled tail and drops the key when done. A private class becomes KeyedLane.
   - mobile-code `#now` fields (`daemon/src/servers/*`) and the three inline FakeWebSocket classes (`web/test/runtime/client-transport.test.ts`, `daemon/test/server-connection.test.ts`, `daemon/test/pairing/pair.test.ts`): one Clock and one contract-checked webSocketHub replace them.
@@ -281,6 +310,7 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
   - timetracking `src/app/agent/session.ts` enqueue: this per-thread chain is KeyedLane.
   - The mobile-code embedder: its concurrency gate becomes createLimiter with an abortable, bounded queue.
   - drive's ad hoc cache root: it becomes `./paths`, with locks and sessions moved to state.
+  - `./pool` is designed new, for browser's sharedBrowser: one warm resource per group, driven by the caller's cadence.
 - **Not included**:
   - HTTP retry: llm-client classifies its own failures and retries using backoffDelay.
   - Filesystem and spawn seams: their owners are file-store and proc.
@@ -294,48 +324,108 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
 - **Public surface**:
 ```ts
 export interface SourceFile { readonly path: string; readonly text: string }        // repo-relative, '/'
-export interface Hit { readonly line: number; readonly snippet: string }
+export interface Hit { readonly line: number; readonly snippet: string;
+  readonly withholdPath?: boolean;        // the path itself matched a leak term: the file's findings show path#N
+  readonly withholdLine?: boolean }       // the line matched a leak term: other rules' findings on it show "(line withheld)"
 export interface Finding extends Hit { readonly rule: string; readonly path: string }
-export interface Rule { readonly id: string; readonly extensions: readonly string[];
-  readonly reasons?: readonly string[]; scan(file: SourceFile): readonly Hit[] }   // no reasons = no ledger allowed
+export interface Rule { readonly id: string; readonly extensions: readonly string[];  // "*" = every text file
+  readonly reasons?: readonly string[]; readonly hint?: string;                     // no reasons = no ledger allowed
+  readonly paths?: readonly string[];       // globs over repo-relative paths; when given, the rule reads only those
+                                            // (and its plant must match them)
+  scan(file: SourceFile): readonly Hit[];
+  scanBinary?(path: string, bytes: Uint8Array): readonly Hit[] }                   // raw bytes of binary files
 export interface LedgerRow { readonly path: string; readonly rule: string; readonly count: number;
   readonly reason: string; readonly issue?: string; readonly due?: string }        // shrink-only
-export interface GuardConfig { root: string; include: readonly string[]; exclude?: readonly string[];
+export interface GuardConfig { root: string;   // absolute for runGuard; the bin resolves a relative root against the config's folder
+  include: readonly string[]; exclude?: readonly string[];
   files: "git" | "glob"; rules: readonly Rule[] /* nulByteRule always added */; ledger?: readonly LedgerRow[];
-  minFiles: number; plants: Readonly<Record<string, SourceFile>>; binaryExtensions?: readonly string[] }
+  minFiles: number; plants: Readonly<Record<string, SourceFile>>; binaryExtensions?: readonly string[];
+  today?: string }   // YYYY-MM-DD; when given, a ledger row past its `due` is a violation (the bin passes the system date);
+                     // a `due` or `today` that is not a calendar date written YYYY-MM-DD is itself a violation
 export interface GuardReport { scanned: number; findings: readonly Finding[]; violations: readonly string[];
   transient: boolean }   // transient: the scan itself failed (parse or read); block, never store as a verdict
 export function runGuard(config: GuardConfig): GuardReport;
 export function scanSources(o: { files: ReadonlyMap<string, string>; rules: readonly Rule[];
-  ledger?: readonly LedgerRow[]; changed?: readonly string[] }): GuardReport;
-export function blankComments(text: string, extension: string): string;           // keeps line numbers
-export const GuardFailures: Failures<{ /* parse and read kinds */ }>;
+  ledger?: readonly LedgerRow[]; changed?: readonly string[]; today?: string }): GuardReport;
+export function blankComments(text: string, extension: string, path?: string): string;  // keeps line numbers; a parse
+                                                                                       // failure names `path`
+export const GuardFailures: Failures<{ parse: {path: string; line: number}; unreadable: {path: string} }>;
 export type GuardFailure = FailureOf<typeof GuardFailures>;
 export function parseSource(file: SourceFile): Result<BabelFile, GuardFailure>;    // @babel/parser, the one parser
-export const nulByteRule: Rule;
+// A rule whose parseSource fails returns no hits; the engine notes the failure (`scan failed: parse <path>:<line>`)
+// and reports transient.
+export const nulByteRule: Rule; export const NUL_BYTE_RULE_ID = "nul-byte";
+// A source or text file (ts, js, json, md, css, html, svg, yaml, sh, txt, py and kin) that counts as binary still has
+// each NUL reported by line, through nulByteRule.scanBinary.
+export function isBinary(bytes: Uint8Array): boolean;
+// For rule packs that read the syntax tree (ui-guard): type BabelFile, walk(node, visit), childNodes(node), isNode(value),
+// lineOfNode(node), extensionOf(path), SCRIPT_EXTENSION_LIST
 // ./leak     LeakTermFailures: Failures<{ /* loadLeakTerms kinds */ }> = defineFailures({...})
 //            export type LeakTermFailure = FailureOf<typeof LeakTermFailures>
 //            loadLeakTerms({env?, file?, vocabularyFile?}, {required, minBrandTerms}): Result<LeakTerms, LeakTermFailure>
-//            leakRule(terms, {minTermLength?: 4}); scanTarball(tgz, terms); scanCommitMessages(root, range, terms)
-//            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; the scope, author and repository from dev-config/keel.json are the only exempt terms;
-//            '// leak-ok: <reason>' exempts vocabulary, never brand
-// ./timing   TIMING_REASONS = ["behaviour-under-test","fixture-latency","poll-interval"]; fixedSleepRule; wallClockBoundRule
-// ./owners   ownerRule({id, pattern, scope, allow, owner, hint, issue?}); ambientRule({allow})
-//            ambientRule flags Date.now, Math.random, setTimeout, fetch, process.env outside system implementations and ./node entries
-// ./snapshot SnapshotFailures: Failures<{ drift: {path: string; diff: string}; missing: {path: string}; "update-in-ci": {path: string} }>
-//              = defineFailures({ drift: z.object({path: z.string(), diff: z.string()}), missing: z.object({path: z.string()}), "update-in-ci": z.object({path: z.string()}) })
+//            kinds: absent, unreadable, not_base64, not_utf8, header, count, bad_line, short_term, below_minimum, self_check
+//            (every loaded term must catch an in-memory plant); file is the envelope as plain text, vocabularyFile holds
+//            `v`/`t` lines and `#` comments only. The sources are merged, not alternatives. The untracked file is optional:
+//            nothing at its path counts as not given, so one config names a local file for developers and reads the
+//            env value in CI. A source that is there but unreadable or malformed fails closed even when terms are
+//            optional; a missing vocabularyFile is `unreadable`; with neither env nor file, `required` gives `absent`.
+//            In the envelope a malformed line is `bad_line` before any `count` mismatch.
+//            leakRule(terms, {minTermLength?: 4, exempt?}): LeakRule (carries terms and exempt); leakPlant(); LEAK_RULE_ID = "leak"
+//            types LeakTerms {brand, vocabulary, token}, LeakRule, TermSource ("env" | "file" | "vocabularyFile")
+//            scanTarball(tgz, terms, {exempt?}) and scanCommitMessages(root, range, terms, {exempt?, env?}): GuardReport
+//            (git runs with `env` minus KEEL_LEAK_TERMS; without it, git inherits the caller's environment, which the bin clears)
+//            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; `exempt` takes the scope, author and repository from dev-config/keel.json, the only exempt terms;
+//            '// leak-ok: <reason>' (the marker after //, #, /* or <!--) exempts vocabulary, tokens, home paths and emails,
+//            never brand, private keys or credentials (no comment makes a pasted secret safe to publish); the opener must sit outside every string, template and regex literal, `#` counts only at the line start or
+//            after a space, `//` after a colon is a URL, so the words in a string, opener included, exempt nothing. Vocabulary and tokens split at camelCase and acronym boundaries.
+//            The credential class is guards' own detection list of well-known token shapes, each a fixed prefix with a
+//            fixed or minimum length, anchored so it is not part of a longer word (a hyphen before a token is a
+//            boundary, and so is one after it unless the shape's own characters include hyphens): GitHub (gh[pousr]_ + 36, github_pat_
+//            + 60 or more), GitLab (glpat- + 20 or more), npm (npm_ + 36), AWS access key ids (AKIA or ASIA + 16), Slack
+//            (xox[abpr]- + 10 or more), Stripe live keys (sk_live_ or rk_live_ + 24 or more), Google API keys (AIza + 35),
+//            Anthropic (sk-ant-<kind><nn>- + 80 or more) and OpenAI (sk-proj-, sk-svcacct- or sk-admin- + 40 or more).
+//            The README lists exactly these. It stays separate from log's redaction shapes: detection must be precise,
+//            because a false hit blocks a push, while redaction may err wide. Test-mode keys, JWTs and bare sk- keys are
+//            left out for that reason; a consumer covers another shape with its own Rule and plant.
+// ./timing   TIMING_REASONS = ["behaviour-under-test","fixture-latency","poll-interval"]; type TimingReason; fixedSleepRule; wallClockBoundRule
+//            TIMING_TEST_PATHS = ["**/test/**","**/tests/**","**/__tests__/**","**/*.test.*","**/*.spec.*"]: both rules
+//            carry it as their `paths`, so they guard tests only; `{ ...fixedSleepRule, paths }` moves one.
+//            fixedSleepRule counts a wait of N > 0 ms: setTimeout resolving an enclosing `new Promise` or calling a test's
+//            `done` callback (a parameter of the function passed to it/test or a before/after hook), timers/promises
+//            setTimeout (named or namespace import), `<x>.waitForTimeout(N)`, and a file-local helper whose whole body
+//            is one of these, at each call site. setInterval and other timer callbacks are not sleeps.
+// ./owners   ownerRule(o: OwnerRuleOptions {id, pattern, scope, allow, owner, hint, issue?, extensions?, reasons? = OWNER_REASONS = ["migration"]})
+//            ambientRule({allow, reasons?}) (no reasons: not ledgerable); AMBIENT_RULE_ID = "ambient"
+//            ambientRule flags Date.now, Math.random, setTimeout, fetch, process.env outside system implementations and ./node entries:
+//            member reads (also through globalThis, window, global, self), the bare names read in any way (called, passed,
+//            stored, defaulted to), destructuring (`const { env } = process`), and the same values imported from node:process
+//            or node:timers, wherever they occur: namespace bodies, enum initializers and decorator arguments included.
+//            Names resolve by scope: a local `fetch` hides the global only where it is visible. Types read nothing.
+// ./snapshot SnapshotFailures: Failures<{ drift: {path: string; diff: string}; missing: {path: string}; update_in_ci: {path: string};
+//              unreadable: {path: string; reason: string}; unwritable: {path: string; reason: string} }>
+//              = defineFailures({ drift: z.object({path: z.string(), diff: z.string()}), missing: z.object({path: z.string()}),
+//                update_in_ci: z.object({path: z.string()}), unreadable: z.object({path: z.string(), reason: z.string()}),
+//                unwritable: z.object({path: z.string(), reason: z.string()}) })
+//            (missing: no file; unreadable: a file is there but cannot be read; unwritable: an update failed; reason is the fs code)
 //            export type SnapshotFailure = FailureOf<typeof SnapshotFailures>
 //            compareSnapshot({path, actual, update: boolean, ci: boolean}): Result<{ written: boolean }, SnapshotFailure>
-//            snapshotFlags(env): {update, ci}   // KEEL_SNAPSHOT_UPDATE=1 updates; CI=true refuses any update
+//            snapshotFlags(env): SnapshotFlags {update, ci}   // SNAPSHOT_UPDATE_ENV = "KEEL_SNAPSHOT_UPDATE"; =1 updates;
+//            CI set to any value but empty, 0 or false (any case) refuses any update: CI services set true, 1 or their name
 // ./testing  guardFixtures (offender + clean pair per built-in rule); expectCaught(rule, plant)
 // bin: keel-guard [--config guard.config.ts] [--tarballs <dir>] [--commits <range>]
+//      the config's default export is a GuardConfig; --tarballs and --commits reuse its leakRule; exit 0, 1, or 2 (transient)
+//      the config loads as an ES module through Node's type stripping ("type": "module", or a .mts config whose
+//      local TypeScript imports are .mts too); when it fails to load, the bin prints the error's name, first message
+//      line and code, with a module-type hint when Node read it, or a local module it imports, as CommonJS; a --tarballs directory that cannot be read is named apart from one without a .tgz
+//      -h, --help prints the usage and exits 0
 ```
-- **Depends on**: result and `@babel/parser`. **Injected seams**: the terms source (env var, untracked file, or committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
-- **Leak contract**: until guards exists, `scripts/leak-scan.ts` implements `./leak` with plain `node` and no dependencies, and guards keeps its contract:
+- **Depends on**: result and `@babel/parser` (with `@babel/types` for its node types); zod as a peer, for the failure sets. **Injected seams**: the terms sources, merged (env var, optional untracked file, and committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
+- **Built**: every subpath is node (tooling). Globs match dotfiles like other files, so `**/*.env` covers `a/.env`; consumer-check's workspace patterns follow the package manager's rule instead and are kept apart (see its section). Git mode lists `git ls-files -co --exclude-standard`; glob mode walks the file system and lists symbolic links without following them. In both modes a symbolic link is scanned as its target path, by the rules that read every file (`"*"`). A file that cannot be read is still checked by path and makes the report transient. The package's `tsconfig.build.json` also sets the `keel-source` condition: the workspace builds packages in parallel and typechecks before building, so a package that imports another workspace package resolves its source, not a `dist` that may not exist yet.
+- **Leak contract**: `scripts/leak-scan.ts` implements `./leak` with plain `node` and no dependencies, and guards keeps its contract. The script is retired once `./leak` has what it still lacks: an entry that runs with plain `node` and no installed dependencies (CI runs the scan from the base ref before any install); scans of a commit's tree (not only the working copy) and of the commits on no remote; the pull request's title, body and head branch read from the CI event; and the bin switches `--terms-optional` and a minimum term count over every class (loadLeakTerms counts brand terms only). The contract:
   - `KEEL_LEAK_TERMS` is one base64 line of UTF-8: `keel-leak-terms/1`, then one term per line as `b <brand>` (case-insensitive substring), `v <vocabulary>` (token prefix after normalisation) or `t <token>` (whole token, the only class allowed under the minimum length of 4), then `end <n>`. A malformed value fails closed. Only `--terms-optional` (fork pull requests, which receive no secrets) lets an absent value fall back to the generic rules.
   - It scans tracked paths and contents (the lockfile with its integrity hashes blanked), the commit messages of a range, and a pull request's title, body and branch. The generic rules (home paths, emails, private keys, credentials) always run, and every run plants one offender per loaded term in memory first.
-  - A file counts as binary only when it is not valid UTF-8, or holds more than 16 NULs and more than 1 percent NULs; brand terms are still searched in its raw bytes, and a stray NUL in a text file is its own finding.
-  - A finding prints location, line and rule class, never the matched text. A path that itself matches prints as `path#N`, its position in git's listing. Exit 0 is clean, 1 a hit, 2 misconfigured or a failed scan.
+  - A file counts as binary only when it is not valid UTF-8, or holds more than 16 NULs and more than 1 percent NULs; brand terms are still searched in its raw bytes (Latin-1, and UTF-16LE from an even or an odd offset), and a stray NUL in a text file is its own finding.
+  - A finding prints location, line and rule class, never the matched text; no other rule's finding prints the text of a line the leak rule hit. A path that itself matches prints as `path#N`, its line in the file listing (`git ls-files -co --exclude-standard` in guards' git mode, its position among the sorted files scanned, after include and exclude, in glob mode and in-memory scans). Exit 0 is clean, 1 a hit, 2 misconfigured or a failed scan.
 - **Lineage**:
   - nestfinder `scripts/guards/leak-guard.ts`, `dist-guard.ts`, `leak-guard.test.ts`: keeps injected terms, brand terms as substrings, vocabulary as token prefixes, the leak-ok marker and scanning build output. It fixes two problems: a NUL in the first 8 KB used to skip the file (line 164), and EXEMPT_PREFIXES and the import rules were hardcoded (the import rules move to oxlint). Brand terms are injected (an env var or an untracked file), the guard fails closed without them, and it adds tarball and commit-message scans.
   - mobile-code `test-support/test/timing-scan.ts`, `timing-waits.ledger.ts`, `owners-scan.ts`, `canonical-owners.ledger.ts`, `scripts/check-no-nul-bytes.mjs`: keeps the @babel/parser AST scan, the shrink-only ledger, the closed reasons, the draining issue per row, plants and comment blanking. Two engine clones and a script become one engine.
@@ -348,29 +438,73 @@ export const nulByteRule: Rule;
 
 ### consumer-check
 
-- **What it is**: This is the small published check every keel-consuming repository runs. It reads pnpm and npm files and needs no network. It also ships keel-link and keel-unlink for local iteration against watched `dist`.
+- **What it is**: This is the small published check every keel-consuming repository runs. It reads pnpm and npm files, workflows and Dockerfiles, and needs no network. It also ships keel-link and keel-unlink for local iteration against watched `dist`.
 - **Public surface**:
 ```ts
-export const CONSUMER_CHECKS = ["no-local-links", "exact-pins", "release-age-exclude", "node-pins",
+export const CONSUMER_CHECKS = ["no-local-links", "exact-pins", "pnpm-settings", "node-pins",
   "action-pins", "image-pins", "deploy-preconditions", "adoption-file", "link-state"] as const;
 export type ConsumerCheckId = (typeof CONSUMER_CHECKS)[number];
 export interface CheckFinding { readonly check: ConsumerCheckId; readonly where: string; readonly message: string }
+export const KEEL_SCOPE: string;           // the scope of consumer-check's own name, which the workspace check holds to dev-config/keel.json
 /** .keel/check.json (optional) */
-export interface ConsumerConfig { readonly scopes: readonly string[];    // default: the scope in dev-config/keel.json
-  readonly pinnedImages?: readonly { pattern: string; files: readonly string[] }[] }
+export const CONSUMER_CONFIG_FILE = ".keel/check.json";
+export interface ConsumerConfig { readonly scopes: readonly string[];    // default: [KEEL_SCOPE]
+  readonly pinnedImages?: readonly { pattern: string /* image name, matched literally */; files: readonly string[] }[] }
 export const consumerConfigSchema: z.ZodType<ConsumerConfig>;
+export const ConsumerCheckFailures: Failures<{ missing_manifest: {path: string}; unreadable: {path: string; reason: string};
+  invalid_config: {path: string; issues: string[]} }>;   // the repository could not be judged
+// unreadable: a file or folder the checks need exists but cannot be read or listed (permissions, a directory,
+//   I/O) or parsed
+//   (YAML that yaml refuses to expand included); only a missing file counts as absent
+export type ConsumerCheckFailure = FailureOf<typeof ConsumerCheckFailures>;
+export function checkConsumer(root: string): Promise<Result<readonly CheckFinding[], ConsumerCheckFailure>>;
 // ./adoption  (.keel/adoption.json)
+export const ADOPTION_FILE = ".keel/adoption.json";
 export const ADOPTION_STATUS = ["planned", "adopted", "declined"] as const;
-export interface AdoptionEntry { package: string; status: (typeof ADOPTION_STATUS)[number]; issue?: string; reason?: string /* required when declined */ }
-export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;
-export function checkConsumer(root: string): Promise<readonly CheckFinding[]>;
-// exact-pins: result, base, log, zod and every scoped package exact; no link:, file: or override for a listed scope
-// node-pins: .node-version, engines and Dockerfile FROM node:<v> agree; image-pins: one non-empty digest per pattern
-// deploy-preconditions: a caller of k3s-publish lands through a squash merge queue whose required check is node-gate's 'gate', with no needed job behind an if:
-// link-state: .keel/link-state.json present (a keel-link left behind) fails
-// bins: keel-check | keel-link <keel-dir> <pkg...> | keel-unlink
+export interface AdoptionEntry { package: string /* full name */; status: (typeof ADOPTION_STATUS)[number]; issue?: string; reason?: string /* required when declined */ }
+export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each package at most once
+// ./link      LINK_STATE_FILE = ".keel/link-state.json"; LinkState, LinkEntry, linkStateSchema, readLinkState(root)
+//             LinkFailures: Failures<{ not_a_keel_checkout; not_repository_root; unknown_package; not_installed; already_linked;
+//               not_linked; unreadable; io }>
+//             repositoryRoot(dir): string   // the workspace root above a workspace package, else dir's own repository
+//             keelLink(root, keelDir, packages): Result<LinkState, LinkFailure>
+//             keelUnlink(root): Result<{ restored; untouched; skipped }, LinkFailure>
+// A dependency is the package it installs: an npm:<name>@<range> alias counts as <name>. An override targets the
+//   last package of its key: a>b, a/b and **/b all target b.
+// no-local-links: no link:, file: or portal: spec, override or lockfile entry for a listed scope; in pnpm-lock.yaml
+//   that covers importers, the top-level overrides, and snapshots and packages (their dependencies, a key naming a
+//   local spec, a directory resolution)
+// exact-pins: zod and every scoped package exact (catalog: specs resolved); no override for a listed scope
+// pnpm-settings (pnpm only): pnpm-workspace.yaml against the pnpm-settings.yaml of the installed dev-config
+//   (node_modules of the root, else of a workspace package; read, never copied). A template scalar must match; a
+//   template list or map must keep every entry and may gain more. Each allowBuilds value is a boolean with a
+//   trailing reason comment. Each listed scope is in minimumReleaseAgeExclude (a scope the template lists is
+//   reported by the template comparison only, once). dev-config not installed fails, and the message tells a
+//   missing dependency (add it) from a declared one not installed (run the install).
+// node-pins: .node-version, .nvmrc, devEngines.runtime and Dockerfile FROM node:<x.y.z> (ARG defaults substituted;
+//   FROM <stage> is the stage) agree, and every engines.node range admits that version; a pin that is not a full
+//   x.y.z (node:22-alpine) fails
+// action-pins: every remote uses: pinned by full commit SHA, one SHA per action
+// image-pins: in each listed file the image appears, every reference has a digest, one digest across the files. A
+//   reference is the name with a digest anywhere, with a tag after image:, container:, FROM or in an ARG default,
+//   or bare after image:, container: or FROM; the same word as a key, a value, a URL part (host:port included)
+//   or an argument (postgres:5432) is not one. So a tagged name without a digest in a shell line goes unseen
+// deploy-preconditions: a caller of k3s-publish runs on push only, no job it needs has an if:, and a merge_group
+//   workflow calls node-gate. A call is a job-level uses: whose path ends in k3s-publish.yml / node-gate.yml (.yaml
+//   too), remote or local; a step-level uses: runs an action and is not a call
+// adoption-file: present and valid; every scoped dependency is adopted, every adopted package is a dependency
+// link-state: .keel/link-state.json present in the root or in any workspace package (a keel-link left behind) fails
+// bins: keel-check [root] (exit 0 clean, 1 findings, 2 not judged) | keel-link <keel-dir> <pkg...> | keel-unlink
+//   each answers -h/--help with usage and exit 0, and refuses an unknown flag or a wrong argument count with
+//   usage and exit 2 before acting, and both are answered before anything a link can replace loads. A bin whose
+//   dependencies cannot load, or that stops on an unexpected error, exits 2 with what to do, never 1 and never a
+//   stack trace; keel-unlink names the restore by hand, not itself
 ```
-- **Depends on**: result, zod and yaml. **Injected seams**: the repository root only. **Conformance kit**: paired pnpm and npm fixture repositories per check, each paired with the finding it must produce.
+- **Depends on**: result, zod and yaml. The bins run on the copies the consumer installed, which a local link may have replaced, so each bin's entry imports only Node's own modules and loads its body dynamically: a failure to load is exit 2 that names the local links the bin resolves through (for each name under `node_modules/<scope>`, the nearest entry above the bin's own folder, wherever it is run from) and the next step. keel-unlink's body (`link-state.ts`: the state file, the repository root, the restore) and the argument rules load without result and zod: they import their types only, check the state file's shape by hand (`linkStateSchema` wraps that check) and build failures as `Failures.make` builds them, so keel-unlink undoes a link of result to a checkout that does not load, which in an npm repository is the copy the bins load. **Injected seams**: the repository root only, so there is no `./testing` subpath. **Conformance kit**: paired pnpm and npm fixture repositories per check, each paired with the finding it must produce. The fixtures are small invented repositories written to a temp folder from a clean pair plus one patch per case.
+- **Workspace patterns and file discovery**: workspace patterns (`pnpm-workspace.yaml` `packages`, npm `workspaces`) follow the package manager's rule, not guards' file globs: they expand segment by segment over directories that hold a `package.json`, each name matched by consumer-check's own segment matcher (`*`, `?` one character, `[ab]` and `[!ab]` classes, `{a,b}` alternatives), case-sensitively on every platform as pnpm does, `!` patterns exclude, and a wildcard never enters dot folders, `node_modules` or `dist`. Workflows, local actions and Dockerfiles are found by name under the same skips, and an unlistable folder is an `unreadable` failure. guards' matcher and walker answer another question (every file of a tree a rule reads, dotfiles included, failures thrown), so consumer-check does not depend on guards. guards matches with Node's `path.matchesGlob`, which ignores case in wildcard segments on macOS and Windows; consumer-check does not use it, because a workspace pattern must pick the same packages on every platform. Parsed JSON and YAML are `ParsedObject` (members `unknown`, narrowed by each check), not base's `JsonObject`: nothing validates a whole document, and YAML yields values JSON has not.
+- **What files cannot show**: the squash merge setting and the required checks of the merge queue are repository settings, outside the files, so deploy-preconditions checks the workflow half only.
+- **pnpm-settings and dev-config's workspace test**: the comparison has one owner, consumer-check's `src/pnpm-settings.ts`, and it knows no setting of its own: every key and value comes from the template the consumer has installed, so a change to dev-config's template reaches every consumer with its next dev-config update, and keel-check runs after the install. keel's own workspace is a consumer like any other: consumer-check's `test/pnpm-settings.test.ts` holds keel's root `pnpm-workspace.yaml` to the template of the dev-config installed there, so dev-config needs no comparison of its own.
+- **keel-link**: it replaces the package's entries under `node_modules` (the root and each workspace package) with a symlink to the package directory in the keel checkout, and never runs `pnpm link`, so no committed file changes and measurement 2 does not constrain it. A pnpm entry is a symlink and is recreated on unlink; an npm entry is a directory, moved aside under `node_modules/.keel-link/` and moved back. The state file is written before anything changes, so an interrupted link can be undone; the failure names the entry, the OS reason and `keel-unlink`. keel-link and keel-unlink act on the repository root: the bins resolve it with `repositoryRoot` from any folder inside it, and the library functions refuse a workspace package or an inner folder (`not_repository_root`) before changing anything. keel-unlink also undoes a state file found in a workspace package, and reports each entry as restored, untouched (a stopped link never reached it) or skipped (an install replaced it). A second link while a state exists is refused. A package named twice (short and full) is linked once.
 - **Lineage**:
   - mobile-code `test-support/test/ci-image-pins.test.ts` and nestfinder's `ci.yml` digest-equality step: the copies of the digest check become one image-pins check, where an empty match fails.
   - mobile-code `.github/workflows/deploy.yaml` header: the rule "deploy without re-testing only when PRs are up to date" becomes a mechanical check.
@@ -626,7 +760,7 @@ This domain defines the following, and every other domain imports it from here.
 - **contract-kit**: Contract, ContractCase, CaseContext, defineContract, runContract, RunOptions, Skip, ContractDefinitionError, TestApi, VitestApi, vitestApi and nodeTestApi. Every seam owner uses these, including event-log (log-feed), log, drive, agent-contract (backend, messages-client, mcp-client-factory), ui-contracts (including highlighter), theme, copy (formatter), and the auth stores.
 - **base**:
   - The root types and functions: Json, JsonObject, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures and TimeoutFailure.
-  - The fetch and socket seams: FetchLike, WebSocketLike, WebSocketFactory, WS_STATE, EventSourceLike and EventSourceFactory.
+  - The fetch and socket seams: FetchLike, WebSocketLike, WebSocketFactory, systemWebSocket, WS_STATE, EventSourceLike and EventSourceFactory.
   - `./pool` ResourcePool, used by browser sharedBrowser.
   - `./paths` keelPaths, KeelPaths, ownDir, ensurePrivateDir, PathFailures and PathFailure. Users include drive (`<config>/drive.json`, `<state>/drive/`), browser (`<state>/browser/`), cli-pin (`<cache>/cli-pin/`) and test-gate.
   - The fakes fakeClock, seededRandom, sequentialIds, fakeFetch, eventSourceHub and webSocketHub. agent-conformance and ui-conformance re-export them.
@@ -653,7 +787,7 @@ This domain imports the following.
 ## Measurements before choices are final
 
 1. **TypeScript 7 library preset**: run tsc 7.0.2 over one lib.json package with isolatedDeclarations, rewriteRelativeImportExtensions and declarationMap, then `pnpm pack`. Check that `publishConfig.exports` replaced exports with no `keel-source` entry, and that dist runs on plain Node 22.18 and 26.14. If any flag is unsupported, lib.json drops it, and api-diff falls back to diffing emitted `.d.ts` without isolatedDeclarations.
-2. **pnpm 11 link**: run `pnpm link` in a scratch consumer and record which committed files change. If it edits `pnpm-workspace.yaml` or the lockfile, keel-link snapshots and restores them, and link-state stays the backstop.
+2. **pnpm 11 link**: settled without a run. keel-link swaps `node_modules` entries itself and never runs `pnpm link`, so what `pnpm link` changes does not affect it; link-state stays the backstop.
 3. **Lint and format presets**: time oxlint plus tsgolint type-aware rules on keel. Confirm the oxlint-neutral bans fire on `node:fs` and `document`. Biome 2 extends `@keel-kit/dev-config/biome.json` by package specifier when the preset carries `"root": false`; oxlint's JSON `extends` takes a path only, so consumers extend it through `node_modules`.
 4. **file-lock progress evidence**: on APFS, on a container volume and on a network home directory, check that the holder file's mtime moves on heartbeat and is visible to a second process within 1 s. If mtime proves unreliable on any of them, the holder record gains a `heartbeatAt` field rewritten by rename.
 5. **test-gate**: run keel-test-gate from three worktrees and one separate clone of a repository at once, and record lock waits, workers and wall time against ungated runs. SIGKILL the wrapper and confirm the child keeps the lock until it exits. Restart a process with the same pid and a new instanceId and confirm it reclaims.

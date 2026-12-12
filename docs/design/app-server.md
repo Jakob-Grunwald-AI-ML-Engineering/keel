@@ -46,29 +46,39 @@ export type RunWithContext = <T>(fields: Fields, fn: () => T) => T;
 
 // ./redact (neutral): the only redaction in keel
 export const REDACTED = "[redacted]";
-export const CREDENTIAL_SHAPES: readonly { name: string; pattern: RegExp }[]; // Bearer, JWT, gh*_ tokens, provider keys, secret-named name=value
+export const CREDENTIAL_SHAPES: readonly { name: string; pattern: RegExp }[]; // Bearer, JWT, gh*_ and fine-grained GitHub tokens, npm and Slack tokens, provider keys, secret-named name=value; no g flag
 export interface Redactor { text(s: string): string; value(v: unknown): unknown }
 /** Exact values first (longest first), then credential shapes; redaction runs before truncation. */
-export function createRedactor(o?: { exact?: () => readonly string[]; keys?: RegExp }): Redactor;
-export function redactUrl(url: string): string;   // host and path only: no userinfo, query or fragment
+export function createRedactor(o?: { exact?: () => readonly string[]; keys?: RegExp }): Redactor; // value() redacts field names too and never throws
+// value() gives every value a form JSON writes without loss, so the adapter and the fake write the same line: bigint, NaN and infinities as decimal strings, -0 as 0,
+// a symbol as its description, a function as "[function]", an undefined field left out (null in an array), Headers as redactHeaders gives it (with the exact values),
+// a Map as a record of its entries (keys as strings, key rule applied), a Set as an array, a boxed primitive as its value, a RegExp as its source, any other object without own fields as "[TypeName]"
+export function redactUrl(url: string): string;   // scheme, host and path only: no userinfo, query or fragment, also for protocol-relative URLs; mailto:/data: keep their form
 export function redactHeaders(h: Headers | Record<string, string>): Record<string, string>; // Cookie, Set-Cookie, Authorization, Proxy-Authorization, token-like
-export function serializeError(err: unknown, r?: Redactor): { type: string; message: string; code?: string; stack?: string };
+export interface SerializedError { type: string; message: string; code?: string; stack?: string;
+  cause?: SerializedError | "[circular]" | "[depth]"; errors?: Array<SerializedError | "[circular]" | "[depth]"> }
+export function serializeError(err: unknown, r?: Redactor): SerializedError; // redacts type, message, code and stack (a thrown object by field name too), then caps message 2,000 and stack 8,000 chars
+// cause and an AggregateError's first ten errors are serialised the same way, each level redacted and capped; five causes deep and 25 nested errors in all, then "[depth]";
+// an error already being written is "[circular]"; a non-error cause is written like a thrown non-error
 
 // ./pino (node)
 export function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
-  destination?: { write(line: string): void } }): Logger;
+  destination?: { write(line: string): void } }): Logger;   // without redact, the credential shapes still apply
+// level, time, service, commit and event are the line's own: a field with one of those names is written as field.<name>; anything thrown under err is serialised
 export const withLogContext: RunWithContext;      // AsyncLocalStorage request and job context
 export function logContext(): Readonly<Fields>;
 
 // ./testing/logger: the only Logger fake in keel
-export function memoryLogger(): Logger & { lines: ReadonlyArray<{ level: Level; event: string } & Fields> };
-// ./testing: loggerContract, describeLoggerConformance(make, api)
+export type LogLine = { level: Level; event: string } & Fields;
+export function memoryLogger(o?: { redact?: Redactor; context?: () => Readonly<Fields> }): Logger & { lines: ReadonlyArray<LogLine> }; // builds lines like ./pino; pass logContext to see withLogContext fields
+// ./testing: loggerContract: Contract<LoggerFactory>, describeLoggerConformance(make, api, o?)
+//   LoggerFactory = (o: { redact?: Redactor }) => { logger: Logger; lines(): ReadonlyArray<LogLine> }
 ```
-- **Depends on**: pino (peer, `./pino` only); contract-kit (`./testing` only).
-- **Injected seams**: the line destination; the exact-value source (normally env's `Loaded.secretValues`).
-- **Conformance kit**: `loggerContract` checks that child bindings merge without mutating the parent, that fields pass through unchanged, and that a pino logger built with a Redactor never emits an exact secret. `./redact` has table tests for each shape, longest-first replacement, redaction before truncation, URL reduction and header names. A context test checks that fields survive an await.
+- **Depends on**: pino (optional peer, `./pino` only); contract-kit (`./testing` only, an optional peer).
+- **Injected seams**: the line destination; the exact-value source (normally env's `Loaded.secretValues`). `keel.seams` is `["logger"]`.
+- **Conformance kit**: `loggerContract` (contract id `logger`) checks that each level writes its level and event, that child bindings merge without mutating the parent, that fields pass through unchanged, that a field or binding with a reserved name never changes the line's own level, event, time, service or commit, that anything thrown under `err` (an error or a plain value) is written as type and message, that an error's cause is written under `err.cause` and redacted, that values JSON would lose (bigint, `NaN`, `undefined`, `Map`, `Set`, `Headers`) are written in the one defined form, and that a logger built with a Redactor never emits an exact secret, not even as a field name or an error's name or code. The subject is a factory that takes the Redactor, so the fake and the pino adapter run the same cases. `./redact` has table tests for each shape, longest-first replacement, redaction before truncation, URL reduction, header names, the form of each value JSON would lose, and the cause chain's depth limit and cycles. A context test checks that fields survive an await.
 - **Lineage**:
-  - nestfinder `packages/sdk/src/redact.ts`: keeps exact-value plus shape redaction, longest first, before truncation. It was used only for the agent event log; now it covers every line and every package.
+  - nestfinder `packages/sdk/src/redact.ts`: keeps exact-value plus shape redaction, longest first, before truncation, and its `sk-` shape matching a key glued on after `_`. It was used only for the agent event log; now it covers every line and every package.
   - mobile-code (`console.warn('[server] ...')` in `server/src`): keeps startup lines that name where a setting came from. The logs were unstructured.
 - **Not included**: a `fatal` level (`error` plus a process exit is the caller's choice); OpenTelemetry (no repository runs it; add it with `--import` when needed); log shipping (the cluster collects stdout).
 

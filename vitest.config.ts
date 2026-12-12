@@ -26,6 +26,9 @@ export default defineConfig({
         test: {
           name: "contract",
           include: ["packages/*/test/**/*.contract.test.ts"],
+          // Node 22.18 and 26 ship the platform EventSource only behind this flag; base's EventSource
+          // contract runs against it.
+          execArgv: ["--experimental-eventsource"],
           exclude: ["**/node_modules/**", "**/fixtures/**"],
         },
       },

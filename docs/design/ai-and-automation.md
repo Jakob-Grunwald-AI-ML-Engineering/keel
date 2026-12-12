@@ -231,7 +231,7 @@ export declare function createAnthropicClient(o: AnthropicOptions): MessagesClie
   send(req: MessagesRequest, signal: AbortSignal): Promise<Result<{ message: Json; stopReason: string; usage: Usage }, MessagesFailure>> };
 ```
 - **Depends on**: agent-contract (./messages MessagesClient, MessagesRequest, MessagesFailures; Usage; ./testing messagesClientContract in tests), base, result, log, contract-kit (dev).
-- **Injected seams**: FetchLike, Clock, Random, an optional Limiter, the API key, Logger. Request and response logging goes through `log/redact`, which reduces URLs to host and path.
+- **Injected seams**: FetchLike, Clock, Random, an optional Limiter, the API key, Logger. Request and response logging goes through `log/redact`, which reduces URLs to scheme, host and path.
 - **Conformance kit**: the package runs agent-contract's `messagesClientContract` (exported from agent-contract/testing) through `describeMessagesClientConformance(make, vitestApi)`, with `vitestApi` from contract-kit, against `createAnthropicClient`, over a base `fakeFetch` replaying recorded SSE streams. Its own cases cover the classification table per status and body, Retry-After in seconds and as an HTTP-date, no retry after the first streamed event, abort mapping to `aborted`, and usage mapping. A gated live test is accepted under vitest only.
 - **Lineage**:
   - Designed new.

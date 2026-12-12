@@ -26,6 +26,11 @@
       "types": "./dist/http.d.ts",
       "default": "./dist/http.js"
     },
+    "./invariant": {
+      "keel-source": "./src/invariant.ts",
+      "types": "./dist/invariant.d.ts",
+      "default": "./dist/invariant.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -38,6 +43,10 @@
         "types": "./dist/http.d.ts",
         "default": "./dist/http.js"
       },
+      "./invariant": {
+        "types": "./dist/invariant.d.ts",
+        "default": "./dist/invariant.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -45,7 +54,8 @@
     "layer": "foundation",
     "platforms": {
       ".": "neutral",
-      "./http": "neutral"
+      "./http": "neutral",
+      "./invariant": "neutral"
     },
     "fixedGroup": "foundation"
   },

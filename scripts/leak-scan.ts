@@ -124,14 +124,98 @@ export function normalize(text: string): string {
     .replace(/[^a-z0-9]+/g, " ")} `;
 }
 
-// Exempts vocabulary, token and generic findings on its line. Never brand, never nul.
-const LEAK_OK = /leak-ok:\s*\S/;
+// A comment carrying "leak-ok: <reason>" exempts vocabulary, token, home-path and email findings on its line;
+// never brand, private-key, credential or nul, because no comment makes a pasted secret safe to publish. The
+// marker counts right after a comment opener (//, #, /* or <!--) that sits outside every quoted string,
+// template and regex literal on the line; `#` opens a comment only at the start of the line or after a space,
+// and `//` right after a colon is a URL. The words inside a string or a literal exempt nothing. guards' leak
+// rule holds the same matcher; this script stays dependency-free so it runs before any install.
+const LEAK_OK = /(?:\/\/|#|\/\*|<!--)\s*leak-ok:\s*\S/;
+const COMMENT_OPENERS = ["<!--", "//", "/*", "#"] as const;
+const COMMENT_CLOSERS: Readonly<Record<string, string>> = { "/*": "*/", "<!--": "-->" };
+// The character before a "/" that starts a regex literal rather than a division ("" at the start of the line).
+const BEFORE_REGEX = /^$|^[(,=:[!&|?{};+\-*%<>~^]$/;
 
-// The public generic rules. Allowed: home-path placeholders (<name>, $HOME, ${...}, ~, and the generic
-// account names below) and the reserved example domains, GitHub's no-reply domain and SSH remotes.
+function lastNonSpace(line: string, before: number): string {
+  for (let i = before - 1; i >= 0; i--) if (!/\s/.test(line.charAt(i))) return line.charAt(i);
+  return "";
+}
+
+/** The index that closes a quoted span or regex literal opened at `start`; -1 when the line never closes it. */
+function literalEnd(line: string, start: number): number {
+  const quote = line.charAt(start);
+  let inClass = false;
+  for (let i = start + 1; i < line.length; i++) {
+    const c = line.charAt(i);
+    if (c === "\\") i++;
+    else if (quote === "/" && c === "[") inClass = true;
+    else if (quote === "/" && c === "]") inClass = false;
+    else if (c === quote && !inClass) return i;
+  }
+  return -1;
+}
+
+function opensComment(line: string, i: number, opener: string): boolean {
+  if (opener === "#") return i === 0 || /\s/.test(line.charAt(i - 1));
+  if (opener === "//") return line.charAt(i - 1) !== ":";
+  return true;
+}
+
+/** True when a comment on the line carries the leak-ok marker with a reason. */
+function hasLeakOk(line: string): boolean {
+  for (let i = 0; i < line.length; i++) {
+    const opener = COMMENT_OPENERS.find((o) => line.startsWith(o, i));
+    if (opener !== undefined && opensComment(line, i, opener)) {
+      const closer = COMMENT_CLOSERS[opener];
+      const end = closer === undefined ? -1 : line.indexOf(closer, i + opener.length);
+      if (LEAK_OK.test(line.slice(i, end === -1 ? undefined : end))) return true;
+      if (end === -1) return false;
+      i = end + (closer?.length ?? 0) - 1;
+      continue;
+    }
+    const c = line.charAt(i);
+    // A quote or slash the line never closes is plain text, such as the apostrophe in "don't".
+    if (
+      c === '"' ||
+      c === "'" ||
+      c === "`" ||
+      (c === "/" && BEFORE_REGEX.test(lastNonSpace(line, i)))
+    ) {
+      const end = literalEnd(line, i);
+      if (end !== -1) i = end;
+    }
+  }
+  return false;
+}
+
+// The public generic rules. Allowed: home-path placeholders (<name>, $HOME, ${...}, ~, and generic account names
+// that make up the whole account segment, so an account named "user.name" is not a placeholder) and the reserved
+// example domains, GitHub's no-reply domain and SSH remotes.
 const HOME_PLACEHOLDERS =
-  "<|\\$|\\{|~|(?:runner|user|username|you|me|name|example|shared|someone|foo)\\b";
-const GENERIC: ReadonlyArray<readonly [GenericRule, RegExp]> = [
+  "<|\\$|\\{|~|(?:runner|user|username|you|me|name|example|shared|Shared|someone|foo)(?![A-Za-z0-9._-])";
+// The credential rule: well-known token shapes with a fixed prefix and a fixed or minimum length, anchored so the
+// token is not part of a longer word. No letter, digit or underscore may stand right before the prefix; a hyphen
+// may. After the token, a shape whose body has no hyphen ("closed") ends at a hyphen as at a word boundary; a shape
+// whose body may hold hyphens ("open") must not be followed by one. guards' leak rule holds the same list.
+type CredentialBody = "closed" | "open";
+const CREDENTIAL_END: Readonly<Record<CredentialBody, string>> = {
+  closed: "(?![A-Za-z0-9_])",
+  open: "(?![A-Za-z0-9_-])",
+};
+const CREDENTIAL_SHAPES: ReadonlyArray<readonly [string, CredentialBody]> = [
+  ["gh[pousr]_[A-Za-z0-9]{36}", "closed"], // GitHub classic and app tokens
+  ["github_pat_[A-Za-z0-9_]{60,}", "closed"], // GitHub fine-grained tokens
+  ["glpat-[A-Za-z0-9_-]{20,}", "open"], // GitLab personal access tokens
+  ["npm_[A-Za-z0-9]{36}", "closed"], // npm access tokens
+  ["(?:AKIA|ASIA)[0-9A-Z]{16}", "closed"], // AWS access key ids
+  ["xox[abpr]-[A-Za-z0-9-]{10,}", "open"], // Slack tokens
+  ["(?:sk|rk)_live_[A-Za-z0-9]{24,}", "closed"], // Stripe live secret and restricted keys
+  ["AIza[0-9A-Za-z_-]{35}", "open"], // Google API keys
+  ["sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{80,}", "open"], // Anthropic API and admin keys
+  ["sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}", "open"], // OpenAI project, service-account and admin keys
+];
+// The generic rules a leak-ok comment may exempt, and those it never exempts.
+const EXEMPTABLE: ReadonlyArray<readonly [GenericRule, RegExp]> = [
   [
     "home-path",
     new RegExp(
@@ -142,10 +226,14 @@ const GENERIC: ReadonlyArray<readonly [GenericRule, RegExp]> = [
     "email",
     /(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*example\.(?:com|org|net)\b|users\.noreply\.github\.com\b)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/,
   ],
+];
+const NEVER_EXEMPT: ReadonlyArray<readonly [GenericRule, RegExp]> = [
   ["private-key", /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/],
   [
     "credential",
-    /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|npm_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,})\b/,
+    new RegExp(
+      `(?<![A-Za-z0-9_])(?:${CREDENTIAL_SHAPES.map(([shape, body]) => `${shape}${CREDENTIAL_END[body]}`).join("|")})`,
+    ),
   ],
 ];
 
@@ -156,7 +244,7 @@ const SRI = /\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}/g;
 export function scanLine(input: string, terms: LeakTerms | undefined): RuleClass[] {
   const line = input.replace(SRI, "sri");
   const found: RuleClass[] = [];
-  const exempt = LEAK_OK.test(line);
+  const exempt = hasLeakOk(line);
   if (terms !== undefined) {
     const lower = line.toLowerCase();
     if (terms.brand.some((term) => lower.includes(term))) found.push("brand");
@@ -168,8 +256,9 @@ export function scanLine(input: string, terms: LeakTerms | undefined): RuleClass
     }
   }
   if (!exempt) {
-    for (const [rule, pattern] of GENERIC) if (pattern.test(line)) found.push(rule);
+    for (const [rule, pattern] of EXEMPTABLE) if (pattern.test(line)) found.push(rule);
   }
+  for (const [rule, pattern] of NEVER_EXEMPT) if (pattern.test(line)) found.push(rule);
   return found;
 }
 
@@ -185,7 +274,8 @@ export function scanText(where: string, text: string, terms: LeakTerms | undefin
 
 // A file is binary only when it is invalid UTF-8, or holds more than NUL_FLOOR NULs and more than 1 percent
 // NULs. The absolute floor keeps a stray NUL in a small text file from turning it binary. Binary files are
-// still searched for brand terms in their raw bytes (latin1 and UTF-16LE), reported as line 0.
+// still searched for brand terms in their raw bytes (latin1, and UTF-16LE from an even and an odd offset, so a
+// wide string is found wherever it starts), reported as line 0.
 export const NUL_FLOOR = 16;
 
 export function isBinary(bytes: Uint8Array): boolean {
@@ -203,7 +293,11 @@ export function isBinary(bytes: Uint8Array): boolean {
 export function scanBytes(where: string, bytes: Buffer, terms: LeakTerms | undefined): Finding[] {
   if (!isBinary(bytes)) return scanText(where, bytes.toString("utf8"), terms);
   if (terms === undefined) return [];
-  const raws = [bytes.toString("latin1").toLowerCase(), bytes.toString("utf16le").toLowerCase()];
+  const raws = [
+    bytes.toString("latin1").toLowerCase(),
+    bytes.toString("utf16le").toLowerCase(),
+    bytes.subarray(1).toString("utf16le").toLowerCase(),
+  ];
   return terms.brand.some((term) => raws.some((raw) => raw.includes(term)))
     ? [{ where, line: 0, rule: "brand" }]
     : [];
@@ -222,7 +316,7 @@ export function selfCheck(terms: LeakTerms | undefined): RuleClass[] {
     for (const term of terms.token) expect("token", `a-${term}/b`);
   }
   expect("home-path", ["see ", "Users", "plantuser", "x"].join("/"));
-  expect("email", ["plant", "plant-domain.io"].join("@"));
+  expect("email", ["plant", "plant.invalid"].join("@"));
   expect("private-key", ["-----BEGIN", "RSA", "PRIVATE", "KEY-----"].join(" "));
   expect("credential", ["ghp", "a".repeat(36)].join("_"));
   const nul = scanText("plant", "a\0b", terms);
@@ -435,8 +529,11 @@ Environment:
 
 Generic rules, always on: home-path (/Users/<name>, /home/<name>, C:\\Users\\<name>; placeholders such as
 <name>, $HOME and runner are allowed), email (example.com/.org/.net, users.noreply.github.com and git@ SSH
-remotes are allowed), private-key, credential. A line carrying "leak-ok: <reason>" is exempt from every rule
-except brand and nul.
+remotes are allowed), private-key, credential (GitHub, GitLab, npm, AWS access key id, Slack, Stripe live,
+Google API, Anthropic and OpenAI key shapes). A line with a comment "// leak-ok: <reason>" (also #, /* or <!--)
+outside any string, template or regex literal is exempt from vocabulary, token, home-path and email; never from
+brand, private-key, credential or nul. The words in a string exempt nothing, and "#" counts only at the start
+of a line or after a space.
 
 Output: "<location>:<line> <rule-class>" per finding, never the matched text. A path that itself matches is
 shown as path#N, its 1-based position in \`git ls-files\` (with --rev: \`git ls-tree -r --name-only <rev>\`);

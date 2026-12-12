@@ -69,6 +69,8 @@ and one oxlint config give it that split:
 
 // tsconfig.build.json: src to dist, neutral; each Node subpath file starts with
 // /// <reference types="node" />
+// A package that imports another workspace package adds "customConditions": ["keel-source"] here too:
+// the build program is type-checked before any dist exists, and builds run in parallel.
 {
   "extends": ["@keel-kit/dev-config/tsconfig/lib.json", "@keel-kit/dev-config/tsconfig/neutral.json"],
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
@@ -115,8 +117,8 @@ their own conditions locally.
 `test/presets.test.ts` compiles and lints fixtures: an enum fails under `erasableSyntaxOnly`; an extensionless
 relative import fails under `node-app.json` and passes under `app.json`; `node:fs` and `document` fail under
 `oxlint-neutral.json`; a floating promise behind a `keel-source` import is reported, which proves type-aware
-lint is on. `test/pnpm-settings.test.ts` fails when keel's `pnpm-workspace.yaml` drifts from the template or an
-`allowBuilds` entry has no boolean value or no reason.
+lint is on. The comparison of a workspace with `pnpm-settings.yaml` is owned by consumer-check; its test
+holds keel's own `pnpm-workspace.yaml` to the template.
 
 ## Lessons
 
