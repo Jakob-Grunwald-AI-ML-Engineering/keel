@@ -363,7 +363,7 @@ describe("the bins", () => {
     const pkgs = join(import.meta.dirname, "../..");
     mkdirSync(entry);
     cpSync(join(pkgs, "result/package.json"), join(entry, "package.json"));
-    cpSync(join(pkgs, "result/dist"), join(entry, "dist"), { recursive: true });
+    buildInto(join(pkgs, "result"), join(entry, "dist"));
     const outside = unbuiltCheckout();
 
     const link = runVendored(tool, "keel-link", [outside, "result"], root);
@@ -405,6 +405,18 @@ describe("the bins", () => {
 });
 
 /** A keel checkout whose result package is not built: its export target does not exist. */
+/**
+ * An installed package is compiled JavaScript: Node does not strip types below node_modules. The test
+ * compiles the package itself, so it does not depend on a `dist` an earlier build left behind.
+ */
+function buildInto(pkg: string, outDir: string): void {
+  const tsc = join(import.meta.dirname, "../node_modules/.bin/tsc");
+  const built = spawnSync(tsc, ["-p", join(pkg, "tsconfig.build.json"), "--outDir", outDir], {
+    encoding: "utf8",
+  });
+  expect([built.status, built.stdout, built.stderr]).toEqual([0, "", ""]);
+}
+
 function unbuiltCheckout(): string {
   const keel = writeRepo({
     "package.json": json({ name: "keel-workspace", private: true }),
