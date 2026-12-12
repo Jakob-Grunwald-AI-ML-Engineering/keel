@@ -97,11 +97,16 @@ describe("the DST rules agree with an independent implementation", () => {
     "*/7 0-4 * * *",
     "0 12 * * *",
   ].map(spec);
+  // One test per offset change: together they are the whole span, and none of them is long enough to
+  // meet the runner's time limit on a slow machine.
   for (const { zone, from: spanFrom, to: spanTo, changes } of SPANS) {
-    it(zone, () => {
-      const days = transitionDays(zone, spanFrom, spanTo);
+    const days = transitionDays(zone, spanFrom, spanTo);
+    it(`${zone} has ${changes} offset changes in its span`, () => {
       expect(days).toHaveLength(changes);
-      for (const day of days) {
+    });
+    it.each(days.map((day) => [new Date(day).toISOString(), day] as const))(
+      `${zone} near %s`,
+      (_, day) => {
         const from = day - DAY / 2;
         const to = day + 2 * DAY;
         const walls = firstWalls(zone, day - 2 * DAY, to);
@@ -122,8 +127,8 @@ describe("the DST rules agree with an independent implementation", () => {
             );
           }
         }
-      }
-    });
+      },
+    );
   }
 });
 
