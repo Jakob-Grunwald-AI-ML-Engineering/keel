@@ -1,8 +1,14 @@
 {
   "name": "@keel-kit/dev-config",
   "version": "0.0.0",
-  "description": "Shared compiler, lint, format and update presets, the pnpm supply-chain template and the npm scope setting.",
+  "description": "Shared compiler, lint, format and update presets, the pnpm supply-chain template and the publisher setting (npm scope, author, repository).",
   "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/dev-config"
+  },
   "type": "module",
   "files": [
     "tsconfig",

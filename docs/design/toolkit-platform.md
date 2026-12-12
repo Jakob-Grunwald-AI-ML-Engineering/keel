@@ -24,7 +24,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 
 **Conformance kits.** Every seam contract is a contract-kit `Contract<S>`. A seam-owning package exports `<seam>Contract` and a thin `describe<Seam>Conformance(make, api)` from `./testing`, and puts its fakes in `./testing/<seam>`. A wrapper takes `(make, api, o?)` in that order. Composing owners' fakes into one instance is allowed and is not defining a fake. A suite that needs a browser, a device or a real engine may accept `vitestApi` only.
 
-**Naming.** Package names are kebab-case and unique across keel, under one npm scope, `@keel-kit`, that is configured once in dev-config (`keel.json`); the workspace check fails on a package name outside it. That scope is the only publisher identity allowed. No project, client, machine or person name may appear in a package name, in code, schemas, defaults or fixtures; guards' leak rule enforces this.
+**Naming.** Package names are kebab-case and unique across keel, under one npm scope, `@keel-kit`, that is configured once in dev-config (`keel.json`); the workspace check fails on a package name outside it. The publisher is set once in `keel.json` (scope, author, repository); each package manifest repeats `author` and `repository`, and the workspace check holds them equal to it. No project, client, machine or person name may appear in a package name, in code, schemas, defaults or fixtures; guards' leak rule enforces this.
 
 **Machine paths.** Machine paths come from `base/paths`. Each package writes only under `<root>/<package or CLI name>/`. Credentials, sessions, locks and leases go under state, never under cache. Directories are created 0700 and secret files 0600, written by temp file plus rename.
 
@@ -82,7 +82,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
                            // trustPolicy no-downgrade, allowBuilds deny-by-default (boolean values, reason
                            // as a trailing comment). A template: pnpm has no include, so each workspace copies
                            // the block into pnpm-workspace.yaml and a check fails on drift
-"./keel.json"              // { "scope": "@keel-kit" }
+"./keel.json"              // { "scope": "@keel-kit", "author", "repository" }: the publisher, set once
 ```
 - **Depends on**: peers `typescript` 7.0.x for the tsconfig presets, and `oxlint`, `oxlint-tsgolint` and `@biomejs/biome` as optional peers for the lint and format presets, with caret ranges from keel's `peers` catalog. Type-aware lint does not use the installed `typescript`: `oxlint-tsgolint` bundles its own compiler. **Injected seams**: none. Consumers add DOM lib, jsx and paths locally, and the presets never name a project path or an export condition. **Conformance kit**: `test/presets.test.ts` compiles and lints fixtures and checks three outcomes: an enum fails under erasableSyntaxOnly; an extensionless relative import fails under node-app.json but passes under app.json; and `node:fs` or `document` fails under oxlint-neutral. A fourth fixture proves type-aware lint is on: a floating promise across a `keel-source` import must be reported, because without type information the rule passes silently. `test/pnpm-settings.test.ts` fails when keel's `pnpm-workspace.yaml` drifts from the template or an `allowBuilds` entry lacks a boolean or a reason; consumer-check carries the same check to consumers.
 - **Lineage**:
@@ -317,7 +317,7 @@ export const nulByteRule: Rule;
 //            export type LeakTermFailure = FailureOf<typeof LeakTermFailures>
 //            loadLeakTerms({env?, file?, vocabularyFile?}, {required, minBrandTerms}): Result<LeakTerms, LeakTermFailure>
 //            leakRule(terms, {minTermLength?: 4}); scanTarball(tgz, terms); scanCommitMessages(root, range, terms)
-//            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; the scope from dev-config/keel.json is the only exempt term;
+//            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; the scope, author and repository from dev-config/keel.json are the only exempt terms;
 //            '// leak-ok: <reason>' exempts vocabulary, never brand
 // ./timing   TIMING_REASONS = ["behaviour-under-test","fixture-latency","poll-interval"]; fixedSleepRule; wallClockBoundRule
 // ./owners   ownerRule({id, pattern, scope, allow, owner, hint, issue?}); ambientRule({allow})
@@ -619,7 +619,7 @@ outputs: { artifact-ref, digests }
 ## Vocabulary shared with other domains
 
 This domain defines the following, and every other domain imports it from here.
-- **dev-config**: the presets, the `oxlint-neutral` platform ban, and `keel.json` scope.
+- **dev-config**: the presets, the `oxlint-neutral` platform ban, and the publisher in `keel.json` (scope, author, repository).
 - **result**:
   - Result, Ok, Err, ok, err, FailureBase, defineFailures, Failures, FailureOf, WireFailure, FailureIn, PayloadMap, PayloadsOf, FailureDefs, MakeArgs, ReservedKey, resultSchema, attempt, InvariantError, isInvariantError, invariant and assertNever.
   - From `./http`: ErrorBody, ErrorBodyOptions and toErrorBody. http-guard, agent-sessions `./http`, the auth packages and log-stream emit ErrorBody, and drive's CLI envelope uses toWire.

@@ -93,7 +93,7 @@ Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0`, a
 pnpm install --frozen-lockfile
 pnpm check            # the whole gate, in order:
 pnpm dedupe --check   #   lockfile is deduplicated
-pnpm check:workspace  #   packed exports, condition order, source condition, scope, fixed groups
+pnpm check:workspace  #   packed exports, condition order, source condition, scope, publisher fields, fixed groups
 pnpm typecheck        #   tsc over scripts and every package
 pnpm lint             #   oxlint with type-aware rules, warnings fail
 pnpm format:check     #   biome ci; `pnpm format` writes the fixes

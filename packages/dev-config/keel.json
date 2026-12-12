@@ -1,1 +1,5 @@
-{ "scope": "@keel-kit" }
+{
+  "scope": "@keel-kit",
+  "author": "Greenvault",
+  "repository": "https://github.com/greenvault-dev/keel"
+}

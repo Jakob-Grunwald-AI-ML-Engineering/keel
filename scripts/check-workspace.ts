@@ -1,5 +1,6 @@
 // Workspace package checks: packed exports, export condition order, the keel-source condition in
-// every package tsconfig, the npm scope in package names, and Changesets fixed groups.
+// every package tsconfig, the npm scope in package names, the publisher fields of every manifest,
+// and Changesets fixed groups.
 // Dependency-free so it runs with plain node. Absorbed by toolkit-check.
 //
 // Usage: node scripts/check-workspace.ts [root]   (exit 0 clean, 1 findings)
@@ -18,6 +19,7 @@ export interface Finding {
     | "condition-order"
     | "tsconfig-condition"
     | "scope"
+    | "publisher"
     | "fixed-groups";
   readonly where: string;
   readonly message: string;
@@ -116,6 +118,23 @@ export function checkWorkspace(rootArg: string): Finding[] {
     );
   }
 
+  const author =
+    isObject(scopeFile) && typeof scopeFile["author"] === "string" ? scopeFile["author"] : "";
+  const repository =
+    isObject(scopeFile) && typeof scopeFile["repository"] === "string"
+      ? scopeFile["repository"]
+      : "";
+  // The manifests derive `git+<repository>.git`, so the owner holds the plain page URL.
+  const plainRepository =
+    /^https:\/\/[^\s/?#]+(\/[^\s/?#]+)+$/.test(repository) && !repository.endsWith(".git");
+  if (author === "" || author !== author.trim() || !plainRepository) {
+    add(
+      "publisher",
+      "packages/dev-config/keel.json",
+      '"author" must be a name and "repository" a plain https URL: no trailing slash, ".git", query or fragment',
+    );
+  }
+
   const dirs = workspacePackageDirs(root);
   if (dirs.length === 0)
     add(
@@ -136,6 +155,22 @@ export function checkWorkspace(rootArg: string): Finding[] {
 
     if (scope !== "" && !name.startsWith(`${scope}/`)) {
       add("scope", where, `name ${JSON.stringify(name)} must use the scope ${scope}`);
+    }
+
+    const wantRepository = {
+      type: "git",
+      url: `git+${repository}.git`,
+      directory: relative(root, dir).split("\\").join("/"),
+    };
+    if (
+      manifest["author"] !== author ||
+      !isDeepStrictEqual(manifest["repository"], wantRepository)
+    ) {
+      add(
+        "publisher",
+        where,
+        `"author" must be ${JSON.stringify(author)} and "repository" ${JSON.stringify(wantRepository)}`,
+      );
     }
 
     const exportsMap = manifest["exports"];
